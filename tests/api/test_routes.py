@@ -15,6 +15,7 @@ from trackhealth.api.schemas import (
     ConnectionResponse,
     MetricsResponse,
     ReadingsResponse,
+    RunsResponse,
     SeriesResponse,
     StateResponse,
     SyncStatusResponse,
@@ -36,7 +37,7 @@ from trackhealth.metrics.registry import (
     TrainingReadinessValue,
     Vo2MaxValue,
 )
-from trackhealth.store.interface import DailySnapshot, Reading, SyncBatch
+from trackhealth.store.interface import DailySnapshot, Reading, Run, SyncBatch
 from trackhealth.store.sqlite import SqliteStore
 from trackhealth.sync import SyncEngine
 
@@ -326,6 +327,108 @@ def test_sync_expired_session_updates_connection_state(
     }
     assert connection_response.status_code == 200
     assert connection_response.json() == {"state": "expired"}
+
+
+def test_get_runs_returns_newest_first_for_the_snapshot_window(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    later = Run(
+        activity_id="200",
+        started_at=datetime(2026, 6, 30, 6, 10),
+        distance_km=18.6,
+        duration_s=6696,
+        avg_pace_min_per_km=6.0,
+        avg_hr=152,
+        max_hr=174,
+        activity_type="trail_running",
+        elevation_gain_m=210.0,
+        avg_cadence=168,
+    )
+    edge = Run(
+        activity_id="100",
+        started_at=datetime(2026, 6, 24, 8, 0),
+        distance_km=10.0,
+        duration_s=3120,
+        avg_pace_min_per_km=5.2,
+        avg_hr=148,
+        max_hr=171,
+        activity_type="running",
+    )
+    outside = Run(
+        activity_id="90",
+        started_at=datetime(2026, 6, 23, 21, 0),
+        distance_km=5.0,
+        duration_s=1800,
+        avg_pace_min_per_km=6.0,
+        avg_hr=140,
+        max_hr=160,
+        activity_type="running",
+    )
+    store.write(
+        SyncBatch(
+            snapshots=[
+                DailySnapshot(on=date(2026, 6, 30), values={"steps": StepsValue(total=1)})
+            ],
+            runs=[edge, outside, later],
+        )
+    )
+    app = create_app(
+        settings=Settings(data_dir=tmp_path, tz="UTC", web_dist=tmp_path / "missing-web"),
+        store=store,
+        enable_scheduler=False,
+    )
+
+    with TestClient(app) as client:
+        response = client.get("/api/runs?range=7d")
+        bad_range = client.get("/api/runs?range=2d")
+
+    assert bad_range.status_code == 422
+    assert response.status_code == 200
+    body = response.json()
+    assert RunsResponse.model_validate(body) == RunsResponse(range="7d", runs=[later, edge])
+    assert body == {
+        "range": "7d",
+        "runs": [
+            {
+                "activity_id": "200",
+                "started_at": "2026-06-30T06:10:00",
+                "distance_km": 18.6,
+                "duration_s": 6696,
+                "avg_pace_min_per_km": 6.0,
+                "avg_hr": 152,
+                "max_hr": 174,
+                "activity_type": "trail_running",
+                "elevation_gain_m": 210.0,
+                "avg_cadence": 168,
+            },
+            {
+                "activity_id": "100",
+                "started_at": "2026-06-24T08:00:00",
+                "distance_km": 10.0,
+                "duration_s": 3120,
+                "avg_pace_min_per_km": 5.2,
+                "avg_hr": 148,
+                "max_hr": 171,
+                "activity_type": "running",
+                "elevation_gain_m": None,
+                "avg_cadence": None,
+            },
+        ],
+    }
+
+
+def test_get_runs_returns_an_empty_list_when_the_window_has_none(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    app = create_app(
+        settings=Settings(data_dir=tmp_path, tz="UTC", web_dist=tmp_path / "missing-web"),
+        store=store,
+        enable_scheduler=False,
+    )
+
+    with TestClient(app) as client:
+        response = client.get("/api/runs?range=7d")
+
+    assert response.status_code == 200
+    assert response.json() == {"range": "7d", "runs": []}
 
 
 def _connect_and_sync(client: TestClient) -> None:

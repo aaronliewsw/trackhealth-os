@@ -32,6 +32,10 @@ _Avoid_: stat, field, datapoint
 A single timestamped value inside a Metric (e.g. one overnight 5-minute HRV reading). The finest grain, distinct from a daily aggregate.
 _Avoid_: sample, point, entry
 
+**Run**:
+One running-type Garmin activity stored on its own, with distance, duration, pace, and heart rate. Distinct from the Running Metric, which is the week-to-date distance on the Dashboard.
+_Avoid_: activity, workout, reading
+
 **Daily Snapshot**:
 The set of a single date's Metric values, keyed the way Garmin keys them (mostly by wake date).
 _Avoid_: cache, record, day

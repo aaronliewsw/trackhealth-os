@@ -15,6 +15,7 @@ from trackhealth.api.schemas import (
     MetricsResponse,
     ReadingResponse,
     ReadingsResponse,
+    RunsResponse,
     SeriesPointResponse,
     SeriesResponse,
     StateMetric,
@@ -142,6 +143,18 @@ def get_readings(metric: str, on: date, request: Request) -> ReadingsResponse:
         ],
         factors=_factors(store, spec.key),
     )
+
+
+@router.get("/runs", response_model=RunsResponse)
+def get_runs(
+    request: Request,
+    range_key: Annotated[RangeKey, Query(alias="range")],
+) -> RunsResponse:
+    store = _store(request)
+    days = _RANGES[range_key][0]
+    end = _series_end(store)
+    start = end - timedelta(days=days - 1)
+    return RunsResponse(range=range_key, runs=store.runs(start, end))
 
 
 @router.post("/sync", response_model=SyncStatusResponse)

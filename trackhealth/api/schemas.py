@@ -20,6 +20,7 @@ from trackhealth.metrics.registry import (
     TrendAgg,
     Vo2MaxValue,
 )
+from trackhealth.store.interface import Run
 
 ConnectionState: TypeAlias = Literal["connected", "disconnected", "needs_mfa", "expired"]
 MetricValue: TypeAlias = (
@@ -103,3 +104,8 @@ class SyncStatusResponse(ContractModel):
     state: str
     last_success_at: datetime | None
     error: str | None = None
+
+
+class RunsResponse(ContractModel):
+    range: str
+    runs: list[Run]

@@ -3,6 +3,11 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+from garminconnect.exceptions import GarminConnectTooManyRequestsError
+
+from trackhealth.garmin import auth
+from trackhealth.garmin.auth import GarminRateLimitCooldown
 from trackhealth.garmin.pull import pull
 from trackhealth.metrics.registry import (
     BodyBatteryValue,
@@ -226,3 +231,30 @@ def test_pull_upserts_a_repeated_activity_id(tmp_path: Path) -> None:
             activity_type="running",
         )
     ]
+
+
+class RateLimitedClient:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def __getattr__(self, name: str):
+        def endpoint(*_args: object, **_kwargs: object) -> object:
+            self.calls.append(name)
+            raise GarminConnectTooManyRequestsError("Rate limit exceeded: 429 Too Many Requests")
+
+        return endpoint
+
+
+def test_pull_stops_at_first_garmin_429_and_starts_cooldown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(auth, "_last_429_at", None)
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    client = RateLimitedClient()
+
+    with pytest.raises(GarminRateLimitCooldown):
+        pull(client, store, now=datetime(2026, 6, 30, 8, 0, tzinfo=ZoneInfo("UTC")), tz="UTC")
+
+    assert client.calls == ["get_sleep_data"]
+    assert auth.cooldown_remaining() is not None
+    assert store.latest_snapshot() is None

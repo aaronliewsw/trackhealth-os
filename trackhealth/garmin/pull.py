@@ -101,21 +101,7 @@ def backfill(
     backfill_dates = [active_today - timedelta(days=offset) for offset in range(max(0, days))]
     errors: list[str] = []
     written_dates: set[date] = set()
-    stats_cache: dict[str, dict[str, Any] | Exception] = {}
-
-    def stats_for(cdate: str) -> dict[str, Any]:
-        cached = stats_cache.get(cdate)
-        if cached is None:
-            try:
-                cached = client.get_stats(cdate) or {}
-            except GarminRateLimitCooldown:
-                raise
-            except Exception as exc:
-                cached = exc
-            stats_cache[cdate] = cached
-        if isinstance(cached, Exception):
-            raise cached
-        return cached
+    stats_for = _stats_reader(client)
 
     def write_snapshot(on: date, values: dict[str, object]) -> None:
         if not values:
@@ -244,13 +230,8 @@ def build_sync_batch(
     week_start = week_start_dt.isoformat()
     recent_dates = [(active_now.date() - timedelta(days=offset)).isoformat() for offset in range(3)]
     errors: list[str] = []
-    stats_cache: dict[str, dict[str, Any]] = {}
     values: dict[str, object] = {}
-
-    def stats_for(cdate: str) -> dict[str, Any]:
-        if cdate not in stats_cache:
-            stats_cache[cdate] = client.get_stats(cdate) or {}
-        return stats_cache[cdate]
+    stats_for = _stats_reader(client)
 
     sleep = safe_metric(
         "sleep",
@@ -292,13 +273,13 @@ def build_sync_batch(
     final_steps = safe_metric(
         "steps (yesterday)", errors, lambda: parse_steps(stats_for(yesterday))
     )
-    if final_steps is not None:
+    if final_steps is not None and final_steps.total is not None:
         yesterday_values["steps"] = final_steps
 
     final_stress = safe_metric(
         "stress (yesterday)", errors, lambda: parse_stress(stats_for(yesterday))
     )
-    if final_stress is not None:
+    if final_stress is not None and final_stress.avg is not None:
         yesterday_values["stress"] = final_stress
 
     body_battery = safe_metric(
@@ -364,6 +345,23 @@ def build_sync_batch(
         )
     batch = SyncBatch(snapshots=snapshots, readings=list(_readings()), runs=runs, token=token)
     return PullOutcome(batch=batch, errors=tuple(errors))
+
+
+def _stats_reader(client: GarminClient) -> Callable[[str], dict[str, Any]]:
+    cache: dict[str, dict[str, Any] | Exception] = {}
+
+    def stats_for(cdate: str) -> dict[str, Any]:
+        if cdate not in cache:
+            try:
+                cache[cdate] = client.get_stats(cdate) or {}
+            except Exception as exc:
+                cache[cdate] = exc
+        cached = cache[cdate]
+        if isinstance(cached, Exception):
+            raise cached
+        return cached
+
+    return stats_for
 
 
 def safe_metric(name: str, errors: list[str], fetch: Callable[[], T]) -> T | None:

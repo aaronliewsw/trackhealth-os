@@ -848,3 +848,32 @@ def test_backfill_still_propagates_rate_limit_cooldown() -> None:
 
     assert exc_info.value.remaining_seconds == 60
     assert store.writes == []
+
+
+def test_sync_persists_rotated_token_when_pull_hits_rate_limit() -> None:
+    store = MemoryStore(token="stored-token")
+
+    def resume_rotated(token: str) -> StubGarminClient:
+        _ = token
+        return StubGarminClient(garth=StubGarth(dumped="rotated-token"))
+
+    def pull_rate_limited(
+        client: Any,
+        store: MemoryStore,
+        *,
+        token: str | None = None,
+        tz: str = "UTC",
+    ) -> PullOutcome:
+        raise GarminRateLimitCooldown(1200)
+
+    engine = SyncEngine(
+        store,
+        connect=connect_stub,
+        resume=resume_rotated,
+        run_pull=pull_rate_limited,
+    )
+
+    with pytest.raises(GarminRateLimitCooldown):
+        engine.trigger_sync()
+
+    assert store.load_token() == "rotated-token"

@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Protocol
+from typing import NewType, Protocol
+
+LocalWallTime = NewType("LocalWallTime", datetime)
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,7 @@ class SeriesPoint:
 @dataclass(frozen=True)
 class Run:
     activity_id: str
-    started_at: datetime  # naive local wall time
+    started_at: LocalWallTime
     distance_km: float
     duration_s: int
     avg_pace_min_per_km: float | None

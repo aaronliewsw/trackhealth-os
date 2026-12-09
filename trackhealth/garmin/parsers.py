@@ -18,7 +18,7 @@ from trackhealth.metrics.registry import (
     TrainingReadinessValue,
     Vo2MaxValue,
 )
-from trackhealth.store.interface import Run
+from trackhealth.store.interface import LocalWallTime, Run
 
 
 class Vo2MaxClient(Protocol):
@@ -242,6 +242,7 @@ def parse_runs(raw: Any) -> list[Run]:
             continue
         if started_at.tzinfo is not None:
             continue
+        started_at = LocalWallTime(started_at)
         distance_m = to_number(activity.get("distance"))
         if distance_m is None:
             continue

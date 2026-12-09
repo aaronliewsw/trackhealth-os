@@ -15,7 +15,15 @@ from trackhealth.metrics.registry import (
     metric_value_to_json,
     resolve_metric_agg,
 )
-from trackhealth.store.interface import Bucket, DailySnapshot, Reading, Run, SeriesPoint, SyncBatch
+from trackhealth.store.interface import (
+    Bucket,
+    DailySnapshot,
+    LocalWallTime,
+    Reading,
+    Run,
+    SeriesPoint,
+    SyncBatch,
+)
 
 
 class SqliteStore:
@@ -309,7 +317,7 @@ def _optional_int(value: object) -> int | None:
 def _run_from_row(row: sqlite3.Row) -> Run:
     return Run(
         activity_id=str(row["activity_id"]),
-        started_at=datetime.fromisoformat(row["started_at"]),
+        started_at=LocalWallTime(datetime.fromisoformat(row["started_at"])),
         distance_km=float(row["distance_km"]),
         duration_s=int(row["duration_s"]),
         avg_pace_min_per_km=_optional_float(row["avg_pace_min_per_km"]),

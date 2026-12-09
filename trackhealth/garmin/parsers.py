@@ -18,6 +18,7 @@ from trackhealth.metrics.registry import (
     TrainingReadinessValue,
     Vo2MaxValue,
 )
+from trackhealth.store.interface import Run
 
 
 class Vo2MaxClient(Protocol):
@@ -213,6 +214,72 @@ def parse_running_week(raw: Any, week_start: str, week_end: str) -> RunningValue
         km=round(total_meters / 1000, 1),
         runs=runs,
     )
+
+
+def _pace_min_per_km(duration_s: int, distance_km: float) -> float | None:
+    if distance_km <= 0:
+        return None
+    return round((duration_s / 60) / distance_km, 2)
+
+
+def parse_runs(raw: Any) -> list[Run]:
+    activities = raw if isinstance(raw, list) else []
+    runs: list[Run] = []
+    for activity in activities:
+        if not isinstance(activity, Mapping) or not is_running_activity(activity):
+            continue
+        activity_id = activity.get("activityId")
+        if isinstance(activity_id, bool) or not isinstance(activity_id, (int, str)):
+            continue
+        if activity_id == "":
+            continue
+        started_raw = activity.get("startTimeLocal")
+        if not isinstance(started_raw, str):
+            continue
+        try:
+            started_at = datetime.fromisoformat(started_raw)
+        except ValueError:
+            continue
+        if started_at.tzinfo is not None:
+            continue
+        distance_m = to_number(activity.get("distance"))
+        if distance_m is None:
+            continue
+        duration_s: int | None = None
+        for key in ("duration", "elapsedDuration", "movingDuration"):
+            if key not in activity:
+                continue
+            duration_s = to_int(activity[key])
+            if duration_s is not None:
+                break
+        if duration_s is None:
+            continue
+        distance_km = round(distance_m / 1000, 3)
+        activity_type_raw = activity.get("activityType")
+        type_key = (
+            activity_type_raw.get("typeKey")
+            if isinstance(activity_type_raw, Mapping)
+            else None
+        )
+        runs.append(
+            Run(
+                activity_id=str(activity_id),
+                started_at=started_at,
+                distance_km=distance_km,
+                duration_s=duration_s,
+                avg_pace_min_per_km=_pace_min_per_km(duration_s, distance_km),
+                avg_hr=to_int(activity.get("averageHR")),
+                max_hr=to_int(activity.get("maxHR")),
+                activity_type=str(type_key) if type_key else "running",
+                elevation_gain_m=to_number(activity["elevationGain"])
+                if "elevationGain" in activity
+                else None,
+                avg_cadence=to_int(activity["averageRunningCadenceInStepsPerMinute"])
+                if "averageRunningCadenceInStepsPerMinute" in activity
+                else None,
+            )
+        )
+    return runs
 
 
 def parse_body_battery(stats: Mapping[str, Any]) -> BodyBatteryValue:

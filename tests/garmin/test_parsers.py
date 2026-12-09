@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from pathlib import Path
 
 from trackhealth.garmin.parsers import (
@@ -9,6 +10,7 @@ from trackhealth.garmin.parsers import (
     parse_hrv,
     parse_resting_hr,
     parse_running_week,
+    parse_runs,
     parse_sleep,
     parse_steps,
     parse_stress,
@@ -27,6 +29,7 @@ from trackhealth.metrics.registry import (
     TrainingReadinessValue,
     Vo2MaxValue,
 )
+from trackhealth.store.interface import Run
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "garmin"
 
@@ -92,6 +95,109 @@ def test_each_parser_maps_recorded_responses_to_typed_metric_values() -> None:
         "2026-06-29",
         "2026-06-30",
     ) == RunningValue(km=28.6, runs=2, week_start="2026-06-29", week_end="2026-06-30")
+
+
+def test_parse_runs_keeps_complete_running_activities_and_derives_pace() -> None:
+    raw = [
+        {
+            "activityId": 12345678901,
+            "startTimeLocal": "2026-06-29 06:30:00",
+            "distance": 10000,
+            "duration": 3120,
+            "averageHR": 148,
+            "maxHR": 172,
+            "activityType": {"typeKey": "running"},
+            "elevationGain": 42.5,
+            "averageRunningCadenceInStepsPerMinute": 174,
+        },
+        {
+            "activityId": "trail-1",
+            "startTimeLocal": "2026-06-30T07:00:00",
+            "distance": 5000,
+            "duration": 1800,
+            "averageHR": 140,
+            "maxHR": 160,
+            "activityType": {"typeKey": "trail_running"},
+        },
+        {
+            "activityId": "treadmill-1",
+            "startTimeLocal": "2026-06-30 12:00:00",
+            "distance": 3000,
+            "duration": 900,
+            "activityType": {"typeKey": "treadmill_running"},
+        },
+        {
+            "activityId": "track-1",
+            "startTimeLocal": "2026-06-30 18:00:00",
+            "distance": 1600,
+            "duration": 360,
+            "activityType": {"typeKey": "track_running"},
+        },
+        {
+            "activityId": "walk-1",
+            "startTimeLocal": "2026-06-30 19:00:00",
+            "distance": 2000,
+            "duration": 1200,
+            "averageHR": 100,
+            "maxHR": 110,
+            "activityType": {"typeKey": "walking"},
+        },
+        {
+            "activityId": "no-duration",
+            "startTimeLocal": "2026-06-30 20:00:00",
+            "distance": 4000,
+            "averageHR": 150,
+            "maxHR": 170,
+            "activityType": {"typeKey": "running"},
+        },
+        None,
+    ]
+
+    runs = {run.activity_id: run for run in parse_runs(raw)}
+
+    assert set(runs) == {"12345678901", "trail-1", "treadmill-1", "track-1"}
+    assert runs["12345678901"] == Run(
+        activity_id="12345678901",
+        started_at=datetime(2026, 6, 29, 6, 30),
+        distance_km=10.0,
+        duration_s=3120,
+        avg_pace_min_per_km=5.2,
+        avg_hr=148,
+        max_hr=172,
+        activity_type="running",
+        elevation_gain_m=42.5,
+        avg_cadence=174,
+    )
+    assert runs["trail-1"] == Run(
+        activity_id="trail-1",
+        started_at=datetime(2026, 6, 30, 7, 0),
+        distance_km=5.0,
+        duration_s=1800,
+        avg_pace_min_per_km=6.0,
+        avg_hr=140,
+        max_hr=160,
+        activity_type="trail_running",
+    )
+    assert runs["treadmill-1"] == Run(
+        activity_id="treadmill-1",
+        started_at=datetime(2026, 6, 30, 12, 0),
+        distance_km=3.0,
+        duration_s=900,
+        avg_pace_min_per_km=5.0,
+        avg_hr=None,
+        max_hr=None,
+        activity_type="treadmill_running",
+    )
+    assert runs["track-1"] == Run(
+        activity_id="track-1",
+        started_at=datetime(2026, 6, 30, 18, 0),
+        distance_km=1.6,
+        duration_s=360,
+        avg_pace_min_per_km=3.75,
+        avg_hr=None,
+        max_hr=None,
+        activity_type="track_running",
+    )
 
 
 def test_latest_vo2max_uses_recent_outdoor_run_max_metrics() -> None:

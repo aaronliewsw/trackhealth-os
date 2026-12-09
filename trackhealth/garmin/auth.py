@@ -128,6 +128,13 @@ def cooldown_remaining(now: float | None = None) -> int | None:
     return int(math.ceil(remaining))
 
 
+def cooldown_for(exc: BaseException) -> GarminRateLimitCooldown | None:
+    _, _, _, too_many_requests = _garmin_imports()
+    if isinstance(exc, too_many_requests):
+        return _record_429()
+    return None
+
+
 def _raise_if_cooling_down() -> None:
     remaining = cooldown_remaining()
     if remaining is not None:

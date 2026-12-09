@@ -111,8 +111,8 @@ def test_pull_writes_recorded_day_to_store_and_reads_latest_snapshot_and_series(
             feedback="Within baseline",
         ),
         "resting_hr": RestingHrValue(bpm=51),
-        "steps": StepsValue(total=9250),
-        "stress": StressValue(avg=24, label="Low"),
+        "steps": StepsValue(total=1200),
+        "stress": StressValue(avg=18, label="Low"),
         "body_battery": BodyBatteryValue(
             high=89,
             low=38,
@@ -138,8 +138,13 @@ def test_pull_writes_recorded_day_to_store_and_reads_latest_snapshot_and_series(
             week_end="2026-06-30",
         ),
     }
-    assert store.series("steps", date(2026, 6, 30), date(2026, 6, 30)) == [
-        SeriesPoint(at=date(2026, 6, 30), value=9250.0)
+    assert store.series("steps", date(2026, 6, 29), date(2026, 6, 30)) == [
+        SeriesPoint(at=date(2026, 6, 29), value=9250.0),
+        SeriesPoint(at=date(2026, 6, 30), value=1200.0),
+    ]
+    assert store.series("stress", date(2026, 6, 29), date(2026, 6, 30)) == [
+        SeriesPoint(at=date(2026, 6, 29), value=24.0),
+        SeriesPoint(at=date(2026, 6, 30), value=18.0),
     ]
     assert store.series("running", date(2026, 6, 30), date(2026, 6, 30)) == [
         SeriesPoint(at=date(2026, 6, 30), value=28.6)

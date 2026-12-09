@@ -1,5 +1,7 @@
+import sqlite3
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -18,6 +20,7 @@ from trackhealth.store.interface import (
     Bucket,
     DailySnapshot,
     Reading,
+    Run,
     SeriesPoint,
     Store,
     SyncBatch,
@@ -29,6 +32,7 @@ class FakeStore:
     def __init__(self) -> None:
         self.snapshots: dict[date, DailySnapshot] = {}
         self.metric_readings: list[Reading] = []
+        self.stored_runs: dict[str, Run] = {}
         self.token: str | None = None
 
     def write(self, batch: SyncBatch) -> None:
@@ -44,6 +48,7 @@ class FakeStore:
 
         snapshots = dict(self.snapshots)
         metric_readings = list(self.metric_readings)
+        stored_runs = dict(self.stored_runs)
         token = self.token
         for snapshot in batch.snapshots:
             snapshots[snapshot.on] = snapshot
@@ -58,10 +63,13 @@ class FakeStore:
             else:
                 reading_positions[key] = len(metric_readings)
                 metric_readings.append(reading)
+        for run in batch.runs:
+            stored_runs[run.activity_id] = run
         if batch.token is not None:
             token = batch.token
         self.snapshots = snapshots
         self.metric_readings = metric_readings
+        self.stored_runs = stored_runs
         self.token = token
 
     def latest_snapshot(self) -> DailySnapshot | None:
@@ -103,6 +111,14 @@ class FakeStore:
             for reading in self.metric_readings
             if reading.metric == metric and reading.at.date() == on
         ]
+
+    def runs(self, start: date, end: date) -> list[Run]:
+        start_at = datetime.fromisoformat(f"{start.isoformat()}T00:00:00")
+        end_at = datetime.fromisoformat(f"{(end + timedelta(days=1)).isoformat()}T00:00:00")
+        selected = [
+            run for run in self.stored_runs.values() if start_at <= run.started_at < end_at
+        ]
+        return sorted(selected, key=lambda run: (run.started_at, run.activity_id), reverse=True)
 
     def load_token(self) -> str | None:
         return self.token
@@ -245,6 +261,133 @@ def test_sqlite_store_supports_background_thread_write_and_main_thread_read() ->
         executor.submit(store.write, SyncBatch(snapshots=[snapshot])).result()
 
     assert store.latest_snapshot() == snapshot
+
+
+def test_store_round_trips_runs_newest_first_inside_the_date_window(store: Store) -> None:
+    base = Run(
+        activity_id="run-a",
+        started_at=datetime(2026, 6, 29, 6, 30),
+        distance_km=10.0,
+        duration_s=3120,
+        avg_pace_min_per_km=5.2,
+        avg_hr=148,
+        max_hr=172,
+        activity_type="running",
+        elevation_gain_m=42.5,
+        avg_cadence=174,
+    )
+    later_b = replace(base, activity_id="run-b", started_at=datetime(2026, 6, 30, 6, 10))
+    later_c = replace(base, activity_id="run-c", started_at=datetime(2026, 6, 30, 6, 10))
+    end_of_window = replace(base, activity_id="run-e", started_at=datetime(2026, 6, 30, 23, 59, 59))
+    day_before = replace(base, activity_id="run-z", started_at=datetime(2026, 6, 28, 21, 0))
+    next_midnight = replace(base, activity_id="run-n", started_at=datetime(2026, 7, 1, 0, 0))
+
+    store.write(
+        SyncBatch(
+            snapshots=[],
+            runs=[base, later_b, later_c, end_of_window, day_before, next_midnight],
+        )
+    )
+
+    assert store.runs(date(2026, 6, 29), date(2026, 6, 30)) == [
+        end_of_window,
+        later_c,
+        later_b,
+        base,
+    ]
+    assert store.runs(date(2026, 1, 1), date(2026, 1, 2)) == []
+
+
+def test_store_upserts_runs_by_activity_id(store: Store) -> None:
+    kept = Run(
+        activity_id="kept",
+        started_at=datetime(2026, 6, 29, 6, 0),
+        distance_km=5.0,
+        duration_s=1800,
+        avg_pace_min_per_km=6.0,
+        avg_hr=140,
+        max_hr=160,
+        activity_type="running",
+    )
+    first = Run(
+        activity_id="same",
+        started_at=datetime(2026, 6, 30, 6, 10),
+        distance_km=10.0,
+        duration_s=3120,
+        avg_pace_min_per_km=5.2,
+        avg_hr=148,
+        max_hr=172,
+        activity_type="running",
+        elevation_gain_m=42.5,
+        avg_cadence=174,
+    )
+    updated = Run(
+        activity_id="same",
+        started_at=datetime(2026, 6, 30, 7, 15),
+        distance_km=12.5,
+        duration_s=4000,
+        avg_pace_min_per_km=5.33,
+        avg_hr=155,
+        max_hr=180,
+        activity_type="trail_running",
+        elevation_gain_m=None,
+        avg_cadence=None,
+    )
+
+    store.write(SyncBatch(snapshots=[], runs=[first, kept]))
+    store.write(SyncBatch(snapshots=[], runs=[updated]))
+
+    assert store.runs(date(2026, 6, 29), date(2026, 6, 30)) == [updated, kept]
+
+
+def test_sqlite_store_adds_runs_table_to_an_existing_database(tmp_path) -> None:
+    path = tmp_path / "legacy.sqlite"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE snapshots (
+            date TEXT NOT NULL,
+            metric TEXT NOT NULL,
+            value_json TEXT NOT NULL,
+            PRIMARY KEY (date, metric)
+        );
+        CREATE TABLE readings (
+            metric TEXT NOT NULL,
+            at TEXT NOT NULL,
+            value REAL NOT NULL,
+            detail_json TEXT,
+            PRIMARY KEY (metric, at)
+        );
+        CREATE TABLE token (
+            id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+            ciphertext BLOB NOT NULL
+        );
+        INSERT INTO snapshots(date, metric, value_json)
+        VALUES ('2026-06-29', 'steps', '{"total": 1000}');
+        """
+    )
+    connection.close()
+
+    store = SqliteStore(str(path))
+    run = Run(
+        activity_id="legacy-1",
+        started_at=datetime(2026, 6, 29, 6, 30),
+        distance_km=10.0,
+        duration_s=3120,
+        avg_pace_min_per_km=5.2,
+        avg_hr=148,
+        max_hr=172,
+        activity_type="running",
+        elevation_gain_m=42.5,
+        avg_cadence=174,
+    )
+    store.write(SyncBatch(snapshots=[], runs=[run]))
+
+    assert store.runs(date(2026, 6, 29), date(2026, 6, 29)) == [run]
+    snapshot = store.latest_snapshot()
+    assert snapshot is not None
+    assert snapshot.on == date(2026, 6, 29)
+    assert snapshot.values["steps"] == StepsValue(total=1000)
 
 
 def test_store_upserts_readings_by_metric_and_timestamp(store: Store) -> None:

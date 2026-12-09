@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Protocol, TypeVar
 from zoneinfo import ZoneInfo
 
-from trackhealth.garmin.auth import GarminRateLimitCooldown
+from trackhealth.garmin.auth import GarminRateLimitCooldown, cooldown_for
 from trackhealth.garmin.parsers import (
     VO2_ACTIVITY_TYPES,
     first_dict,
@@ -355,6 +355,7 @@ def safe_metric(name: str, errors: list[str], fetch: Callable[[], T]) -> T | Non
     except GarminRateLimitCooldown:
         raise
     except Exception as exc:
+        _raise_if_rate_limited(exc)
         errors.append(f"{name}: {short_error(exc)}")
         return None
 
@@ -373,6 +374,7 @@ def most_recent(
         except GarminRateLimitCooldown:
             raise
         except Exception as exc:
+            _raise_if_rate_limited(exc)
             last_exc = exc
             continue
         if result is None:
@@ -386,6 +388,12 @@ def most_recent(
     if last_exc is not None:
         raise last_exc
     return None
+
+
+def _raise_if_rate_limited(exc: Exception) -> None:
+    cooldown = cooldown_for(exc)
+    if cooldown is not None:
+        raise cooldown from exc
 
 
 def short_error(exc: BaseException) -> str:

@@ -21,7 +21,7 @@ from trackhealth.metrics.registry import (
     TrainingReadinessValue,
     Vo2MaxValue,
 )
-from trackhealth.store.interface import Run, SeriesPoint
+from trackhealth.store.interface import DailySnapshot, Run, SeriesPoint, SyncBatch
 from trackhealth.store.sqlite import SqliteStore
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "garmin"
@@ -73,18 +73,22 @@ class StubGarminClient:
         return load_fixture("max_metrics_2026-06-28.json")
 
 
+@pytest.mark.parametrize(
+    ("now", "tz"),
+    [
+        (datetime(2026, 6, 30, 8, 0, tzinfo=ZoneInfo("Europe/London")), "Europe/London"),
+        (datetime(2026, 6, 30, 7, 0, tzinfo=ZoneInfo("Asia/Kuala_Lumpur")), "Asia/Kuala_Lumpur"),
+    ],
+)
 def test_pull_writes_recorded_day_to_store_and_reads_latest_snapshot_and_series(
     tmp_path: Path,
+    now: datetime,
+    tz: str,
 ) -> None:
     store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
     client = StubGarminClient()
 
-    outcome = pull(
-        client,
-        store,
-        now=datetime(2026, 6, 30, 8, 0, tzinfo=ZoneInfo("Europe/London")),
-        tz="Europe/London",
-    )
+    outcome = pull(client, store, now=now, tz=tz)
 
     assert outcome.errors == ()
     assert client.activity_calls == 1
@@ -263,3 +267,64 @@ def test_pull_stops_at_first_garmin_429_and_starts_cooldown(
     assert client.calls == ["get_sleep_data"]
     assert auth.cooldown_remaining() is not None
     assert store.latest_snapshot() is None
+
+
+class TodayStatsDownClient(StubGarminClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.stats_calls: list[str] = []
+
+    def get_stats(self, cdate: str) -> dict:
+        self.stats_calls.append(cdate)
+        if cdate == "2026-06-30":
+            raise ConnectionError("HTTP error: 503 Service Unavailable")
+        return super().get_stats(cdate)
+
+
+def test_pull_asks_garmin_for_each_days_stats_at_most_once(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    client = TodayStatsDownClient()
+
+    pull(client, store, now=datetime(2026, 6, 30, 8, 0, tzinfo=ZoneInfo("UTC")), tz="UTC")
+
+    assert sorted(client.stats_calls) == sorted(set(client.stats_calls))
+
+
+class NoStatsForYesterdayClient(StubGarminClient):
+    def get_stats(self, cdate: str) -> dict:
+        if cdate == "2026-06-29":
+            return {"calendarDate": "2026-06-29"}
+        return super().get_stats(cdate)
+
+
+def test_pull_keeps_a_stored_day_when_garmin_has_no_value_for_it(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    store.write(
+        SyncBatch(
+            snapshots=[
+                DailySnapshot(
+                    on=date(2026, 6, 29),
+                    values={
+                        "steps": StepsValue(total=9250),
+                        "stress": StressValue(avg=24, label="Low"),
+                    },
+                )
+            ]
+        )
+    )
+
+    pull(
+        NoStatsForYesterdayClient(),
+        store,
+        now=datetime(2026, 6, 30, 8, 0, tzinfo=ZoneInfo("UTC")),
+        tz="UTC",
+    )
+
+    assert store.series("steps", date(2026, 6, 29), date(2026, 6, 30)) == [
+        SeriesPoint(at=date(2026, 6, 29), value=9250.0),
+        SeriesPoint(at=date(2026, 6, 30), value=1200.0),
+    ]
+    assert store.series("stress", date(2026, 6, 29), date(2026, 6, 30)) == [
+        SeriesPoint(at=date(2026, 6, 29), value=24.0),
+        SeriesPoint(at=date(2026, 6, 30), value=18.0),
+    ]

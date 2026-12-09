@@ -280,13 +280,26 @@ def build_sync_batch(
     if resting_hr is not None:
         values["resting_hr"] = resting_hr
 
-    steps = safe_metric("steps", errors, lambda: parse_steps(stats_for(yesterday)))
+    steps = safe_metric("steps", errors, lambda: parse_steps(stats_for(today)))
     if steps is not None:
         values["steps"] = steps
 
-    stress = safe_metric("stress", errors, lambda: parse_stress(stats_for(yesterday)))
+    stress = safe_metric("stress", errors, lambda: parse_stress(stats_for(today)))
     if stress is not None:
         values["stress"] = stress
+
+    yesterday_values: dict[str, object] = {}
+    final_steps = safe_metric(
+        "steps (yesterday)", errors, lambda: parse_steps(stats_for(yesterday))
+    )
+    if final_steps is not None:
+        yesterday_values["steps"] = final_steps
+
+    final_stress = safe_metric(
+        "stress (yesterday)", errors, lambda: parse_stress(stats_for(yesterday))
+    )
+    if final_stress is not None:
+        yesterday_values["stress"] = final_stress
 
     body_battery = safe_metric(
         "body_battery",
@@ -345,6 +358,10 @@ def build_sync_batch(
         values["running"] = running_value
 
     snapshots = [DailySnapshot(on=active_now.date(), values=values)] if values else []
+    if yesterday_values:
+        snapshots.append(
+            DailySnapshot(on=active_now.date() - timedelta(days=1), values=yesterday_values)
+        )
     batch = SyncBatch(snapshots=snapshots, readings=list(_readings()), runs=runs, token=token)
     return PullOutcome(batch=batch, errors=tuple(errors))
 

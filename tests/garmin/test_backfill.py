@@ -3,7 +3,10 @@ from __future__ import annotations
 from datetime import date, datetime
 from pathlib import Path
 
-from trackhealth.garmin.auth import GarminRateLimitCooldown
+import pytest
+from garminconnect.exceptions import GarminConnectTooManyRequestsError
+
+from trackhealth.garmin import auth
 from trackhealth.garmin.pull import backfill
 from trackhealth.metrics.registry import (
     HrvValue,
@@ -22,7 +25,7 @@ class BackfillStubClient:
     def get_sleep_data(self, cdate: str) -> dict:
         self.sleep_calls.append(cdate)
         if cdate == self.rate_limit_on_sleep:
-            raise GarminRateLimitCooldown(60)
+            raise GarminConnectTooManyRequestsError("Rate limit exceeded: 429 Too Many Requests")
         day = _day(cdate)
         return {
             "dailySleepDTO": {
@@ -181,7 +184,10 @@ def test_backfill_is_idempotent_for_repeated_runs(tmp_path: Path) -> None:
     ]
 
 
-def test_backfill_stops_gracefully_when_rate_limited_partway(tmp_path: Path) -> None:
+def test_backfill_stops_gracefully_when_rate_limited_partway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(auth, "_last_429_at", None)
     store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
     client = BackfillStubClient(rate_limit_on_sleep="2026-06-29")
 
@@ -191,6 +197,7 @@ def test_backfill_stops_gracefully_when_rate_limited_partway(tmp_path: Path) -> 
     assert len(outcome.errors) == 1
     assert outcome.errors[0].startswith("rate_limited:")
     assert client.sleep_calls == ["2026-06-30", "2026-06-29"]
+    assert auth.cooldown_remaining() is not None
     assert store.series("steps", date(2026, 6, 28), date(2026, 6, 30)) == [
         SeriesPoint(at=date(2026, 6, 30), value=3000.0)
     ]

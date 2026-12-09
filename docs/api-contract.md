@@ -89,6 +89,36 @@ Response:
 
 `factors` is structured data for Metric detail views and can be `null`.
 
+## GET /api/runs
+
+Query params:
+
+- `range`: one of `1d`, `7d`, `4w`, or `1y`.
+
+Response:
+
+```json
+{
+  "range": "7d",
+  "runs": [
+    {
+      "activity_id": "1002",
+      "started_at": "2026-06-30T06:10:00",
+      "distance_km": 18.6,
+      "duration_s": 6696,
+      "avg_pace_min_per_km": 6.0,
+      "avg_hr": 152,
+      "max_hr": 174,
+      "activity_type": "trail_running",
+      "elevation_gain_m": 210.0,
+      "avg_cadence": 168
+    }
+  ]
+}
+```
+
+The window ends on the latest Daily Snapshot date, or today UTC when the Instance has no snapshot. `1d`, `7d`, `4w`, and `1y` cover 1, 7, 28, and 365 calendar days, including that end date. Each stored run whose local start date falls in the window is returned, newest first. `started_at` is local wall time with no timezone. `avg_pace_min_per_km`, `avg_hr`, `max_hr`, `elevation_gain_m`, and `avg_cadence` are null when absent. An empty window returns an empty `runs` array.
+
 ## GET /api/metrics
 
 Query params: none.

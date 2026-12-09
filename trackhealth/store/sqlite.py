@@ -15,7 +15,15 @@ from trackhealth.metrics.registry import (
     metric_value_to_json,
     resolve_metric_agg,
 )
-from trackhealth.store.interface import Bucket, DailySnapshot, Reading, SeriesPoint, SyncBatch
+from trackhealth.store.interface import (
+    Bucket,
+    DailySnapshot,
+    LocalWallTime,
+    Reading,
+    Run,
+    SeriesPoint,
+    SyncBatch,
+)
 
 
 class SqliteStore:
@@ -68,6 +76,46 @@ class SqliteStore:
                             json.dumps(reading.detail, separators=(",", ":"), sort_keys=True)
                             if reading.detail is not None
                             else None,
+                        ),
+                    )
+                for run in batch.runs:
+                    self._connection.execute(
+                        """
+                        INSERT INTO runs(
+                            activity_id,
+                            started_at,
+                            distance_km,
+                            duration_s,
+                            avg_pace_min_per_km,
+                            avg_hr,
+                            max_hr,
+                            activity_type,
+                            elevation_gain_m,
+                            avg_cadence
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(activity_id) DO UPDATE SET
+                            started_at = excluded.started_at,
+                            distance_km = excluded.distance_km,
+                            duration_s = excluded.duration_s,
+                            avg_pace_min_per_km = excluded.avg_pace_min_per_km,
+                            avg_hr = excluded.avg_hr,
+                            max_hr = excluded.max_hr,
+                            activity_type = excluded.activity_type,
+                            elevation_gain_m = excluded.elevation_gain_m,
+                            avg_cadence = excluded.avg_cadence
+                        """,
+                        (
+                            run.activity_id,
+                            run.started_at.isoformat(timespec="seconds"),
+                            run.distance_km,
+                            run.duration_s,
+                            run.avg_pace_min_per_km,
+                            run.avg_hr,
+                            run.max_hr,
+                            run.activity_type,
+                            run.elevation_gain_m,
+                            run.avg_cadence,
                         ),
                     )
                 if batch.token is not None:
@@ -166,6 +214,31 @@ class SqliteStore:
                 for row in rows
             ]
 
+    def runs(self, start: date, end: date) -> list[Run]:
+        start_at = f"{start.isoformat()}T00:00:00"
+        end_at = f"{(end + timedelta(days=1)).isoformat()}T00:00:00"
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT
+                    activity_id,
+                    started_at,
+                    distance_km,
+                    duration_s,
+                    avg_pace_min_per_km,
+                    avg_hr,
+                    max_hr,
+                    activity_type,
+                    elevation_gain_m,
+                    avg_cadence
+                FROM runs
+                WHERE started_at >= ? AND started_at < ?
+                ORDER BY started_at DESC, activity_id DESC
+                """,
+                (start_at, end_at),
+            ).fetchall()
+        return [_run_from_row(row) for row in rows]
+
     def load_token(self) -> str | None:
         with self._lock:
             row = self._connection.execute("SELECT ciphertext FROM token WHERE id = 1").fetchone()
@@ -208,6 +281,52 @@ class SqliteStore:
             )
             """
         )
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS runs (
+                activity_id TEXT NOT NULL PRIMARY KEY,
+                started_at TEXT NOT NULL,
+                distance_km REAL NOT NULL,
+                duration_s INTEGER NOT NULL,
+                avg_pace_min_per_km REAL,
+                avg_hr INTEGER,
+                max_hr INTEGER,
+                activity_type TEXT NOT NULL,
+                elevation_gain_m REAL,
+                avg_cadence INTEGER
+            )
+            """
+        )
+        self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS runs_started_at ON runs(started_at)"
+        )
+
+
+def _optional_float(value: object) -> float | None:
+    if value is None:
+        return None
+    return float(value)
+
+
+def _optional_int(value: object) -> int | None:
+    if value is None:
+        return None
+    return int(value)
+
+
+def _run_from_row(row: sqlite3.Row) -> Run:
+    return Run(
+        activity_id=str(row["activity_id"]),
+        started_at=LocalWallTime(datetime.fromisoformat(row["started_at"])),
+        distance_km=float(row["distance_km"]),
+        duration_s=int(row["duration_s"]),
+        avg_pace_min_per_km=_optional_float(row["avg_pace_min_per_km"]),
+        avg_hr=_optional_int(row["avg_hr"]),
+        max_hr=_optional_int(row["max_hr"]),
+        activity_type=str(row["activity_type"]),
+        elevation_gain_m=_optional_float(row["elevation_gain_m"]),
+        avg_cadence=_optional_int(row["avg_cadence"]),
+    )
 
 
 def _bucket_start(on: date, bucket: Bucket) -> date:

@@ -1,16 +1,24 @@
 [
   {
+    "activityId": 1001,
     "activityType": {
       "typeKey": "running"
     },
+    "averageHR": 148,
     "distance": 10000.0,
+    "duration": 3120,
+    "maxHR": 171,
     "startTimeLocal": "2026-06-29 06:30:00"
   },
   {
+    "activityId": 1002,
     "activityType": {
       "typeKey": "trail_running"
     },
+    "averageHR": 152,
     "distance": 18600.0,
+    "duration": 6696,
+    "maxHR": 174,
     "startTimeLocal": "2026-06-30 06:10:00"
   },
   {

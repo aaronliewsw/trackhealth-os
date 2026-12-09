@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Protocol
+from typing import NewType, Protocol
+
+LocalWallTime = NewType("LocalWallTime", datetime)
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,20 @@ class SeriesPoint:
     value: float
 
 
+@dataclass(frozen=True)
+class Run:
+    activity_id: str
+    started_at: LocalWallTime
+    distance_km: float
+    duration_s: int
+    avg_pace_min_per_km: float | None
+    avg_hr: int | None
+    max_hr: int | None
+    activity_type: str
+    elevation_gain_m: float | None = None
+    avg_cadence: int | None = None
+
+
 class Bucket(StrEnum):
     DAY = "day"
     WEEK = "week"
@@ -38,6 +54,7 @@ class Bucket(StrEnum):
 class SyncBatch:
     snapshots: list[DailySnapshot]
     readings: list[Reading] = field(default_factory=list)
+    runs: list[Run] = field(default_factory=list)
     token: str | None = field(default=None, repr=False)
 
 
@@ -61,6 +78,9 @@ class Store(Protocol):
 
     def readings(self, metric: str, on: date) -> list[Reading]:
         """Return fine-grained Readings for a Metric on one date."""
+
+    def runs(self, start: date, end: date) -> list[Run]:
+        """Runs whose local start date is in [start, end], newest started_at first."""
 
     def load_token(self) -> str | None:
         """Return the decrypted Garmin Token, or None if never connected.

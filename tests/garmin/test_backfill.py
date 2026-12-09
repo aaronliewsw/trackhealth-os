@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from trackhealth.garmin.auth import GarminRateLimitCooldown
@@ -10,7 +10,7 @@ from trackhealth.metrics.registry import (
     StepsValue,
     TrainingReadinessValue,
 )
-from trackhealth.store.interface import SeriesPoint
+from trackhealth.store.interface import Run, SeriesPoint
 from trackhealth.store.sqlite import SqliteStore
 
 
@@ -193,6 +193,75 @@ def test_backfill_stops_gracefully_when_rate_limited_partway(tmp_path: Path) -> 
     assert client.sleep_calls == ["2026-06-30", "2026-06-29"]
     assert store.series("steps", date(2026, 6, 28), date(2026, 6, 30)) == [
         SeriesPoint(at=date(2026, 6, 30), value=3000.0)
+    ]
+
+
+class RunBackfillClient(BackfillStubClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.average_hr = 140
+        self.activity_windows: list[tuple[str, str, str | None]] = []
+
+    def get_activities_by_date(
+        self,
+        startdate: str,
+        enddate: str,
+        activitytype: str | None = None,
+    ) -> list[dict]:
+        self.activity_windows.append((startdate, enddate, activitytype))
+        return [
+            {
+                "activityId": "run-1",
+                "activityType": {"typeKey": "running"},
+                "startTimeLocal": "2026-06-29 07:00:00",
+                "distance": 5000,
+                "duration": 1500,
+                "averageHR": self.average_hr,
+                "maxHR": 160,
+            }
+        ]
+
+
+def test_backfill_upserts_a_repeated_activity_id(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    client = RunBackfillClient()
+
+    first = backfill(client, store, days=3, today=date(2026, 6, 30))
+    second = backfill(client, store, days=3, today=date(2026, 6, 30))
+
+    assert first.days_written == 3
+    assert second.days_written == 3
+    assert client.activity_windows == [
+        ("2026-06-28", "2026-06-30", "running"),
+        ("2026-06-28", "2026-06-30", "running"),
+    ]
+    expected = Run(
+        activity_id="run-1",
+        started_at=datetime(2026, 6, 29, 7, 0),
+        distance_km=5.0,
+        duration_s=1500,
+        avg_pace_min_per_km=5.0,
+        avg_hr=140,
+        max_hr=160,
+        activity_type="running",
+    )
+    assert store.runs(date(2026, 6, 28), date(2026, 6, 30)) == [expected]
+
+    client.average_hr = 151
+    third = backfill(client, store, days=3, today=date(2026, 6, 30))
+
+    assert third.days_written == 3
+    assert store.runs(date(2026, 6, 28), date(2026, 6, 30)) == [
+        Run(
+            activity_id="run-1",
+            started_at=datetime(2026, 6, 29, 7, 0),
+            distance_km=5.0,
+            duration_s=1500,
+            avg_pace_min_per_km=5.0,
+            avg_hr=151,
+            max_hr=160,
+            activity_type="running",
+        )
     ]
 
 

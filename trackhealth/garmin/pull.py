@@ -18,14 +18,15 @@ from trackhealth.garmin.parsers import (
     parse_hrv,
     parse_resting_hr,
     parse_running_week,
+    parse_runs,
     parse_sleep,
     parse_steps,
     parse_stress,
     parse_training_readiness,
     parse_vo2max,
 )
-from trackhealth.metrics.registry import Vo2MaxValue
-from trackhealth.store.interface import DailySnapshot, Reading, Store, SyncBatch
+from trackhealth.metrics.registry import RunningValue, Vo2MaxValue
+from trackhealth.store.interface import DailySnapshot, Reading, Run, Store, SyncBatch
 
 T = TypeVar("T")
 
@@ -203,6 +204,20 @@ def backfill(
         write_snapshot(on, values)
 
     try:
+        run_start = (active_today - timedelta(days=days - 1)).isoformat()
+        run_end = active_today.isoformat()
+        activities = safe_metric(
+            "running",
+            errors,
+            lambda start=run_start, end=run_end: client.get_activities_by_date(
+                start, end, "running"
+            ),
+        )
+        if activities is not None:
+            parsed_runs = parse_runs(activities)
+            if parsed_runs:
+                store.write(SyncBatch(snapshots=[], runs=parsed_runs))
+
         vo2 = safe_metric("vo2_max", errors, lambda: latest_vo2max_with_date(client))
         if vo2 is not None:
             vo2_date, vo2_value = vo2
@@ -319,20 +334,18 @@ def build_sync_batch(
     if training_readiness is not None:
         values["training_readiness"] = training_readiness[1]
 
-    running = safe_metric(
-        "running",
-        errors,
-        lambda: parse_running_week(
-            client.get_activities_by_date(week_start, today, "running"),
-            week_start,
-            today,
-        ),
-    )
-    if running is not None:
-        values["running"] = running
+    def load_running() -> tuple[RunningValue, list[Run]]:
+        activities = client.get_activities_by_date(week_start, today, "running")
+        return parse_running_week(activities, week_start, today), parse_runs(activities)
+
+    loaded_running = safe_metric("running", errors, load_running)
+    runs: list[Run] = []
+    if loaded_running is not None:
+        running_value, runs = loaded_running
+        values["running"] = running_value
 
     snapshots = [DailySnapshot(on=active_now.date(), values=values)] if values else []
-    batch = SyncBatch(snapshots=snapshots, readings=list(_readings()), token=token)
+    batch = SyncBatch(snapshots=snapshots, readings=list(_readings()), runs=runs, token=token)
     return PullOutcome(batch=batch, errors=tuple(errors))
 
 

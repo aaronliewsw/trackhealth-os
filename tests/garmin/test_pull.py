@@ -16,7 +16,7 @@ from trackhealth.metrics.registry import (
     TrainingReadinessValue,
     Vo2MaxValue,
 )
-from trackhealth.store.interface import SeriesPoint
+from trackhealth.store.interface import Run, SeriesPoint
 from trackhealth.store.sqlite import SqliteStore
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "garmin"
@@ -27,6 +27,9 @@ def load_fixture(name: str) -> object:
 
 
 class StubGarminClient:
+    def __init__(self) -> None:
+        self.activity_calls = 0
+
     def get_sleep_data(self, cdate: str) -> dict:
         assert cdate == "2026-06-30"
         return load_fixture("sleep.json")
@@ -52,6 +55,7 @@ class StubGarminClient:
         enddate: str,
         activitytype: str | None = None,
     ) -> list[dict]:
+        self.activity_calls += 1
         assert (startdate, enddate, activitytype) == ("2026-06-29", "2026-06-30", "running")
         return load_fixture("activities_week.json")
 
@@ -68,15 +72,17 @@ def test_pull_writes_recorded_day_to_store_and_reads_latest_snapshot_and_series(
     tmp_path: Path,
 ) -> None:
     store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    client = StubGarminClient()
 
     outcome = pull(
-        StubGarminClient(),
+        client,
         store,
         now=datetime(2026, 6, 30, 8, 0, tzinfo=ZoneInfo("Europe/London")),
         tz="Europe/London",
     )
 
     assert outcome.errors == ()
+    assert client.activity_calls == 1
     snapshot = store.latest_snapshot()
     assert snapshot is not None
     assert snapshot.on == date(2026, 6, 30)
@@ -134,3 +140,89 @@ def test_pull_writes_recorded_day_to_store_and_reads_latest_snapshot_and_series(
         SeriesPoint(at=date(2026, 6, 30), value=28.6)
     ]
     assert store.readings("hrv", date(2026, 6, 30)) == []
+    assert store.runs(date(2026, 6, 29), date(2026, 6, 30)) == [
+        Run(
+            activity_id="1002",
+            started_at=datetime(2026, 6, 30, 6, 10),
+            distance_km=18.6,
+            duration_s=6696,
+            avg_pace_min_per_km=6.0,
+            avg_hr=152,
+            max_hr=174,
+            activity_type="trail_running",
+        ),
+        Run(
+            activity_id="1001",
+            started_at=datetime(2026, 6, 29, 6, 30),
+            distance_km=10.0,
+            duration_s=3120,
+            avg_pace_min_per_km=5.2,
+            avg_hr=148,
+            max_hr=171,
+            activity_type="running",
+        ),
+    ]
+
+
+class MutableRunClient(StubGarminClient):
+    def __init__(self, average_hr: int) -> None:
+        super().__init__()
+        self.average_hr = average_hr
+
+    def get_activities_by_date(
+        self,
+        startdate: str,
+        enddate: str,
+        activitytype: str | None = None,
+    ) -> list[dict]:
+        self.activity_calls += 1
+        assert (startdate, enddate, activitytype) == ("2026-06-29", "2026-06-30", "running")
+        return [
+            {
+                "activityId": 42,
+                "activityType": {"typeKey": "running"},
+                "startTimeLocal": "2026-06-30 06:10:00",
+                "distance": 10000.0,
+                "duration": 3120,
+                "averageHR": self.average_hr,
+                "maxHR": 170,
+            }
+        ]
+
+
+def test_pull_upserts_a_repeated_activity_id(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    client = MutableRunClient(140)
+    now = datetime(2026, 6, 30, 8, 0, tzinfo=ZoneInfo("Europe/London"))
+
+    pull(client, store, now=now, tz="Europe/London")
+    pull(client, store, now=now, tz="Europe/London")
+
+    assert store.runs(date(2026, 6, 29), date(2026, 6, 30)) == [
+        Run(
+            activity_id="42",
+            started_at=datetime(2026, 6, 30, 6, 10),
+            distance_km=10.0,
+            duration_s=3120,
+            avg_pace_min_per_km=5.2,
+            avg_hr=140,
+            max_hr=170,
+            activity_type="running",
+        )
+    ]
+
+    client.average_hr = 155
+    pull(client, store, now=now, tz="Europe/London")
+
+    assert store.runs(date(2026, 6, 29), date(2026, 6, 30)) == [
+        Run(
+            activity_id="42",
+            started_at=datetime(2026, 6, 30, 6, 10),
+            distance_km=10.0,
+            duration_s=3120,
+            avg_pace_min_per_km=5.2,
+            avg_hr=155,
+            max_hr=170,
+            activity_type="running",
+        )
+    ]

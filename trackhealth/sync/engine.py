@@ -219,8 +219,11 @@ class SyncEngine:
                 return SyncOutcome(state="not_connected", errors=[], last_success_at=None)
 
             client = self._resume(token)
-            pull_outcome = self._run_pull(client, self._store, token=token, tz=self._tz)
-            # This tail write supersedes the original token embedded by pull after rotation.
+            try:
+                pull_outcome = self._run_pull(client, self._store, token=token, tz=self._tz)
+            except GarminRateLimitCooldown:
+                self._persist_rotated_token(client, token)
+                raise
             token_notes = self._persist_rotated_token(client, token)
         except (MissingEncryptionKey, GarminRateLimitCooldown):
             raise

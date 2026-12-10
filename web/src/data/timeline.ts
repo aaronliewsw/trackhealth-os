@@ -7,11 +7,13 @@ export interface Slot {
   start: string;
   unit: BucketUnit;
   value: number | null;
+  complete: boolean;
 }
 
 export interface DatedValue {
   at: string;
   value: number;
+  complete?: boolean;
 }
 
 export interface RunLike {
@@ -81,7 +83,12 @@ function expectedStarts(range: RangeKey, endDay: string): string[] {
   return Array.from({ length: count }, (_, index) => stepBack(last, unit, count - 1 - index));
 }
 
-function slotsFromValues(range: RangeKey, endDay: string, values: Map<string, number>): Slot[] {
+function slotsFromValues(
+  range: RangeKey,
+  endDay: string,
+  values: Map<string, number>,
+  incomplete: ReadonlySet<string> = new Set(),
+): Slot[] {
   const unit = bucketUnit(range);
   const starts = new Set([...expectedStarts(range, endDay), ...values.keys()]);
 
@@ -89,19 +96,25 @@ function slotsFromValues(range: RangeKey, endDay: string, values: Map<string, nu
     start,
     unit,
     value: values.get(start) ?? null,
+    complete: !incomplete.has(start),
   }));
 }
 
 export function seriesSlots(range: RangeKey, endDay: string, points: readonly DatedValue[]): Slot[] {
   const values = new Map<string, number>();
+  const incomplete = new Set<string>();
 
   for (const point of points) {
     if (Number.isFinite(point.value)) {
       values.set(point.at.slice(0, 10), point.value);
     }
+
+    if (point.complete === false) {
+      incomplete.add(point.at.slice(0, 10));
+    }
   }
 
-  return slotsFromValues(range, endDay, values);
+  return slotsFromValues(range, endDay, values, incomplete);
 }
 
 export function runSlots(range: RangeKey, endDay: string, runs: readonly RunLike[]): Slot[] {
@@ -124,28 +137,29 @@ export function sumOf(values: readonly number[]): number {
   return values.reduce((total, value) => total + value, 0);
 }
 
-function niceStep(rawStep: number): number {
+function niceStep(rawStep: number, integer: boolean): number {
   const magnitude = 10 ** Math.floor(Math.log10(rawStep));
   const fraction = rawStep / magnitude;
-  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
-  return nice * magnitude;
+  const candidates = integer ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10];
+  const nice = candidates.find((candidate) => fraction <= candidate) ?? 10;
+  return Math.max(integer ? 1 : 0, nice * magnitude);
 }
 
-export function niceTicks(
-  values: readonly number[],
-  options: { includeZero: boolean; integer: boolean },
-): number[] {
+export interface TickOptions {
+  includeZero: boolean;
+  integer: boolean;
+  ceiling?: number;
+}
+
+export function niceTicks(values: readonly number[], options: TickOptions): number[] {
   if (values.length === 0) {
     return [0, 1];
   }
 
-  let min = Math.min(...values);
-  let max = Math.max(...values);
-
-  if (options.includeZero) {
-    min = Math.min(0, min);
-    max = Math.max(0, max);
-  }
+  const lowest = Math.min(...values);
+  const highest = Math.max(...values);
+  let min = options.includeZero ? Math.min(0, lowest) : lowest;
+  let max = options.includeZero ? Math.max(0, highest) : highest;
 
   if (min === max) {
     const pad = options.integer ? Math.max(1, Math.round(Math.abs(max) * 0.05)) : Math.max(Math.abs(max) * 0.02, 0.5);
@@ -153,12 +167,7 @@ export function niceTicks(
     min = options.includeZero ? min : min - pad;
   }
 
-  let step = niceStep((max - min) / 3);
-
-  if (options.integer) {
-    step = Math.max(1, Math.ceil(step));
-  }
-
+  const step = niceStep((max - min) / 3, options.integer);
   const first = Math.floor(min / step) * step;
   const last = Math.ceil(max / step) * step;
   const ticks: number[] = [];
@@ -167,5 +176,10 @@ export function niceTicks(
     ticks.push(Number(tick.toFixed(6)));
   }
 
-  return ticks;
+  const ceiling = options.ceiling;
+  const bounded = ticks.filter(
+    (tick) => (lowest < 0 || tick >= 0) && (ceiling === undefined || highest > ceiling || tick <= ceiling),
+  );
+
+  return bounded.length >= 2 ? bounded : ticks;
 }

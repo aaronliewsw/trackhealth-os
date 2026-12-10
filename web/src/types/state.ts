@@ -124,6 +124,7 @@ export interface MetricsResponse {
 export interface SeriesPoint {
   at: string;
   value: number;
+  complete?: boolean;
 }
 
 export interface SeriesResponse {

@@ -23,6 +23,7 @@ export type MetricDisplaySpec = {
     trendField: ValueField<K>;
     section: string;
     valueFormat?: NumberFormat;
+    scaleMax?: number;
     qualitativeField?: ValueField<K>;
     tones?: Partial<Record<string, MetricTone>>;
     secondary: readonly SecondaryField<K>[];
@@ -39,6 +40,7 @@ export const metricDisplaySpecs = [
     unit: null,
     hasReadings: false,
     agg: "last",
+    scaleMax: 100,
     trendField: "score",
     section: "Last night",
     valueFormat: "integer",
@@ -93,6 +95,7 @@ export const metricDisplaySpecs = [
     unit: null,
     hasReadings: true,
     agg: "last",
+    scaleMax: 100,
     trendField: "avg",
     section: "Today",
     valueFormat: "integer",
@@ -106,6 +109,7 @@ export const metricDisplaySpecs = [
     unit: null,
     hasReadings: true,
     agg: "last",
+    scaleMax: 100,
     trendField: "most_recent",
     section: "Current",
     valueFormat: "integer",
@@ -147,6 +151,7 @@ export const metricDisplaySpecs = [
     unit: null,
     hasReadings: false,
     agg: "last",
+    scaleMax: 100,
     trendField: "score",
     section: "Today",
     valueFormat: "integer",

@@ -85,10 +85,11 @@ function hrvBand(metric: StateMetric, factors: ReadingsResponse["factors"] | und
 }
 
 function chartPoints(view: RangeView): ChartPoint[] {
-  return view.slots.map((slot, index) => ({
+  return view.slots.map((slot) => ({
     key: slot.start,
-    label: slotLabel(slot.start, slot.unit, index === 0),
+    label: slotLabel(slot.start, slot.unit),
     value: slot.value,
+    complete: slot.complete,
   }));
 }
 
@@ -133,6 +134,7 @@ function RangePanel({
           <Chart
             ariaLabel={`${spec.label}, ${view.caption}`}
             band={band}
+            ceiling={spec.scaleMax}
             format={rangeFormat(spec)}
             kind={useColumns ? "column" : "line"}
             points={chartPoints(view)}
@@ -184,6 +186,7 @@ function ReadingDetailChart({ metric, spec, readings }: { metric: StateMetric; s
       area={spec.key === "stress" || spec.key === "body_battery"}
       ariaLabel={`${spec.label} readings on ${formatWeekday(readings.on)}`}
       band={spec.key === "hrv" ? hrvBand(metric, readings.factors) : undefined}
+      ceiling={spec.scaleMax}
       format={spec.valueFormat ?? "integer"}
       kind={spec.key === "steps" ? "column" : "line"}
       points={points}
@@ -468,6 +471,7 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
   );
   const runs = loaded?.data.kind === "runs" ? loaded.data.runs : null;
   const headlineMeta = withUnit(primaryValue, metricUnit(metric, spec));
+  const rangeView = view && !(rangeError && loaded?.range !== range) ? view : null;
   const statusMessage = loaded && rangeLoading ? `Loading ${range}.` : loaded && rangeError ? rangeError : null;
 
   return (
@@ -516,14 +520,14 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
           ))}
         </div>
 
-        {view ? (
+        {rangeView ? (
           <RangePanel
-            band={spec.key === "hrv" ? hrvBand(metric, readings?.factors) : undefined}
+            band={spec.key === "hrv" && rangeView.range === "7d" ? hrvBand(metric, readings?.factors) : undefined}
             isBusy={rangeLoading}
             metric={metric}
             spec={spec}
             statusMessage={statusMessage}
-            view={view}
+            view={rangeView}
           />
         ) : (
           <RangePlaceholder isBusy={rangeLoading} message={rangeError ?? "Loading range."} range={range} spec={spec} />

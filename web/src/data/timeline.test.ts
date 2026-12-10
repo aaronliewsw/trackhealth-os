@@ -38,7 +38,7 @@ describe("seriesSlots", () => {
     const slots = seriesSlots("1y", today, points);
     const april = slots.findIndex((slot) => slot.start === "2026-04-01");
 
-    expect(slots[april + 1]).toEqual({ start: "2026-05-01", unit: "month", value: null });
+    expect(slots[april + 1]).toEqual({ start: "2026-05-01", unit: "month", value: null, complete: true });
     expect(slots[april + 2].start).toBe("2026-06-01");
     expect(slots.at(-1)?.start).toBe("2026-12-01");
   });
@@ -64,8 +64,17 @@ describe("seriesSlots", () => {
 
   it("gives 1d exactly one slot for the dashboard day", () => {
     expect(seriesSlots("1d", today, [{ at: today, value: 53 }])).toEqual([
-      { start: today, unit: "day", value: 53 },
+      { start: today, unit: "day", value: 53, complete: true },
     ]);
+  });
+
+  it("marks a bucket the API flags as incomplete", () => {
+    const slots = seriesSlots("4w", today, [
+      { at: "2026-11-30", value: 7000, complete: true },
+      { at: "2026-12-07", value: 3000, complete: false },
+    ]);
+
+    expect(slots.map((slot) => slot.complete)).toEqual([true, true, true, false]);
   });
 });
 
@@ -102,10 +111,22 @@ describe("niceTicks", () => {
   });
 
   it("does not push a 0 to 100 score past 100", () => {
-    const ticks = niceTicks([57, 76, 78, 80, 99], { includeZero: false, integer: true });
+    const ticks = niceTicks([57, 76, 78, 80, 99], { includeZero: false, integer: true, ceiling: 100 });
 
     expect(ticks.at(-1)).toBe(100);
     expect(ticks[0]).toBeLessThanOrEqual(57);
+    expect(niceTicks([93, 100], { includeZero: false, integer: true, ceiling: 100 })).toEqual([90, 95, 100]);
+    expect(niceTicks([100, 100], { includeZero: false, integer: true, ceiling: 100 }).at(-1)).toBe(100);
+  });
+
+  it("keeps whole-number ticks on round steps", () => {
+    for (const ticks of [
+      niceTicks([93, 100], { includeZero: false, integer: true }),
+      niceTicks([45, 49], { includeZero: false, integer: true }),
+    ]) {
+      const step = ticks[1] - ticks[0];
+      expect([1, 2, 5, 10, 20, 50]).toContain(step);
+    }
   });
 
   it("spreads a flat series around its value", () => {

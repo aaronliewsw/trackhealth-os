@@ -748,6 +748,13 @@ h3 {
   fill: var(--positive);
 }
 
+.metric-chart__bar--partial {
+  fill: var(--positive-soft);
+  stroke: var(--positive);
+  stroke-dasharray: 3 2;
+  stroke-width: 1;
+}
+
 .metric-chart__point {
   fill: var(--backdrop);
   stroke: var(--accent);

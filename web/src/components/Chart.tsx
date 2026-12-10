@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { formatNumber, formatTicks, withUnit, type NumberFormat, type SlotLabel } from "../data/format";
+import { axisLabels, formatNumber, formatTicks, withUnit, type NumberFormat, type SlotLabel } from "../data/format";
 import { niceTicks } from "../data/timeline";
 
 export interface ChartPoint {
   key: string;
   label: SlotLabel;
   value: number | null;
+  complete?: boolean;
 }
 
 export interface ChartBand {
@@ -23,6 +24,7 @@ interface ChartProps {
   tone?: "accent" | "positive";
   area?: boolean;
   band?: ChartBand;
+  ceiling?: number;
 }
 
 const HEIGHT = 232;
@@ -78,7 +80,11 @@ function lineSegments(points: readonly ChartPoint[], x: (index: number) => numbe
   return segments.filter((segment) => segment.includes("L"));
 }
 
-export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", area = false, band }: ChartProps) {
+function isIsolated(points: readonly ChartPoint[], index: number): boolean {
+  return (points[index - 1]?.value ?? null) === null && (points[index + 1]?.value ?? null) === null;
+}
+
+export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", area = false, band, ceiling }: ChartProps) {
   const { ref, width } = useWidth();
   const present = points.flatMap((point, index) => (point.value === null ? [] : [{ index, value: point.value }]));
   const domainValues = present.map((point) => point.value);
@@ -87,7 +93,7 @@ export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", 
     domainValues.push(band.low, band.high);
   }
 
-  const ticks = niceTicks(domainValues, { includeZero: kind === "column", integer: format === "integer" });
+  const ticks = niceTicks(domainValues, { includeZero: kind === "column", integer: format === "integer", ceiling });
   const tickLabels = formatTicks(ticks);
   const min = ticks[0];
   const max = ticks[ticks.length - 1];
@@ -104,6 +110,11 @@ export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", 
       ? present.reduce<(typeof present)[number] | null>((best, point) => (!best || point.value > best.value ? point : best), null)
       : present[present.length - 1] ?? null;
   const barWidth = Math.min(28, Math.max(4, slotWidth * 0.56));
+  const labels = axisLabels(
+    points.map((point) => point.label),
+    stride,
+  );
+  const highlightPartial = highlight !== null && points[highlight.index].complete === false;
   const lineClass = tone === "positive" ? "metric-chart__line metric-chart__line--positive" : "metric-chart__line";
 
   return (
@@ -145,7 +156,7 @@ export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", 
             ? points.map((point, index) =>
                 point.value === null ? null : (
                   <rect
-                    className="metric-chart__bar"
+                    className={point.complete === false ? "metric-chart__bar metric-chart__bar--partial" : "metric-chart__bar"}
                     height={Math.max(1, plotBottom - y(point.value))}
                     key={point.key}
                     width={barWidth}
@@ -166,8 +177,8 @@ export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", 
                 </g>
               ))}
 
-          {kind === "line" && showDots
-            ? present.map((point) => (
+          {kind === "line"
+            ? present.filter((point) => showDots || isIsolated(points, point.index)).map((point) => (
                 <circle className="metric-chart__dot" cx={x(point.index)} cy={y(point.value)} key={points[point.index].key} r={2.5} />
               ))
             : null}
@@ -186,25 +197,23 @@ export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", 
                 y={y(highlight.value) - 10}
               >
                 {withUnit(formatNumber(highlight.value, format), unit)}
+                {highlightPartial ? " so far" : ""}
               </text>
             </g>
           ) : null}
 
-          {points.map((point, index) => {
-            const isLast = index === points.length - 1;
-            const visible = isLast || (index % stride === 0 && points.length - 1 - index >= stride);
-
-            return visible ? (
-              <text className="metric-chart__axis-label" key={point.key} textAnchor="middle" x={x(index)} y={plotBottom + 18}>
-                <tspan>{point.label.primary}</tspan>
-                {point.label.secondary ? (
+          {labels.map((label, index) =>
+            label ? (
+              <text className="metric-chart__axis-label" key={points[index].key} textAnchor="middle" x={x(index)} y={plotBottom + 18}>
+                <tspan>{label.primary}</tspan>
+                {label.secondary ? (
                   <tspan className="metric-chart__axis-label--secondary" dy={14} x={x(index)}>
-                    {point.label.secondary}
+                    {label.secondary}
                   </tspan>
                 ) : null}
               </text>
-            ) : null;
-          })}
+            ) : null,
+          )}
         </svg>
       ) : null}
     </div>

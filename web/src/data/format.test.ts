@@ -1,21 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { formatDuration, formatNumber, formatPace, formatTicks, slotLabel } from "./format";
+import { axisLabels, formatDuration, formatNumber, formatPace, formatTicks, slotLabel } from "./format";
 
-describe("slotLabel", () => {
+describe("axisLabels", () => {
+  const year = ["2025-12-01", "2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01",
+    "2026-07-01", "2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01", "2026-12-01"].map((start) => slotLabel(start, "month"));
+
   it("gives the first and last month of a 13-month year different labels", () => {
-    const first = slotLabel("2025-12-01", "month", true);
-    const last = slotLabel("2026-12-01", "month", false);
+    const labels = axisLabels(year, 1);
 
-    expect(first).toEqual({ primary: "Dec", secondary: "2025" });
-    expect(last).toEqual({ primary: "Dec", secondary: null });
+    expect(labels[0]).toEqual({ primary: "Dec", secondary: "2025" });
+    expect(labels[1]).toEqual({ primary: "Jan", secondary: "2026" });
+    expect(labels.at(-1)).toEqual({ primary: "Dec", secondary: null });
   });
 
-  it("marks January with its year", () => {
-    expect(slotLabel("2026-01-01", "month", false)).toEqual({ primary: "Jan", secondary: "2026" });
+  it("keeps the new year on a phone, where January's label is skipped", () => {
+    const visible = axisLabels(year, 3).filter((label) => label !== null);
+
+    expect(visible.map((label) => `${label.primary} ${label.secondary ?? ""}`.trim())).toEqual([
+      "Dec 2025",
+      "Mar 2026",
+      "Jun",
+      "Sep",
+      "Dec",
+    ]);
   });
 
   it("labels days by weekday and date in the owner's calendar, not the browser's", () => {
-    expect(slotLabel("2026-12-10", "day", false)).toEqual({ primary: "Thu", secondary: "10" });
+    expect(slotLabel("2026-12-10", "day")).toEqual({ primary: "Thu", secondary: "10" });
   });
 });
 
@@ -28,6 +39,7 @@ describe("number formats", () => {
     expect(formatTicks([0, 2000, 4000])).toEqual(["0", "2,000", "4,000"]);
     expect(formatTicks([53.5, 54, 54.5])).toEqual(["53.5", "54.0", "54.5"]);
     expect(formatTicks([0, 50_000, 100_000])).toEqual(["0", "50K", "100K"]);
+    expect(formatTicks([0, 5000, 10_000, 15_000])).toEqual(["0", "5K", "10K", "15K"]);
   });
 
   it("formats a run's duration and pace like a watch", () => {

@@ -32,7 +32,8 @@ export function formatTicks(ticks: readonly number[]): string[] {
     minimumFractionDigits: decimals,
   });
 
-  return ticks.map((tick) => (Math.abs(tick) >= 10_000 ? compactFormatter.format(tick) : formatter.format(tick)));
+  const compact = ticks.some((tick) => Math.abs(tick) >= 10_000);
+  return ticks.map((tick) => (compact ? compactFormatter.format(tick) : formatter.format(tick)));
 }
 
 export function withUnit(text: string, unit: string | null | undefined): string {
@@ -76,7 +77,7 @@ export interface SlotLabel {
   secondary: string | null;
 }
 
-export function slotLabel(start: string, unit: BucketUnit, isFirst: boolean): SlotLabel {
+export function slotLabel(start: string, unit: BucketUnit): SlotLabel {
   const { year, month, date, weekday } = dayParts(start);
 
   if (unit === "day") {
@@ -87,7 +88,24 @@ export function slotLabel(start: string, unit: BucketUnit, isFirst: boolean): Sl
     return { primary: `${MONTHS[month]} ${date}`, secondary: null };
   }
 
-  return { primary: MONTHS[month], secondary: isFirst || month === 0 ? String(year) : null };
+  return { primary: MONTHS[month], secondary: String(year) };
+}
+
+export function axisLabels(labels: readonly SlotLabel[], stride: number): (SlotLabel | null)[] {
+  let previousSecondary: string | null = null;
+
+  return labels.map((label, index) => {
+    const isLast = index === labels.length - 1;
+    const visible = isLast || (index % stride === 0 && labels.length - 1 - index >= stride);
+
+    if (!visible) {
+      return null;
+    }
+
+    const secondary = label.secondary !== previousSecondary ? label.secondary : null;
+    previousSecondary = label.secondary;
+    return { primary: label.primary, secondary };
+  });
 }
 
 export function formatMonth(day: string): string {

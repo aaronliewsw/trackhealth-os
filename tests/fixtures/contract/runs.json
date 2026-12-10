@@ -1,0 +1,29 @@
+{
+  "range": "7d",
+  "runs": [
+    {
+      "activity_id": "1001",
+      "started_at": "2026-06-26T06:42:00",
+      "distance_km": 5.21,
+      "duration_s": 1748,
+      "avg_pace_min_per_km": 5.59,
+      "avg_hr": 151,
+      "max_hr": 172,
+      "activity_type": "running",
+      "elevation_gain_m": 38.0,
+      "avg_cadence": 168
+    },
+    {
+      "activity_id": "1002",
+      "started_at": "2026-06-29T18:05:00",
+      "distance_km": 3.04,
+      "duration_s": 1102,
+      "avg_pace_min_per_km": 6.04,
+      "avg_hr": 144,
+      "max_hr": null,
+      "activity_type": "treadmill_running",
+      "elevation_gain_m": null,
+      "avg_cadence": null
+    }
+  ]
+}

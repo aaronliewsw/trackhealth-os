@@ -188,9 +188,9 @@ class SqliteStore:
             ]
 
     def _run_distance_series(self, start: date, end: date, bucket: Bucket) -> list[SeriesPoint]:
-        synced_days = self._connection.execute(
-            "SELECT DISTINCT date FROM snapshots WHERE date >= ? AND date <= ?",
-            (start.isoformat(), end.isoformat()),
+        running_snapshots = self._connection.execute(
+            "SELECT date, value_json FROM snapshots WHERE metric = 'running' AND date >= ?",
+            (start.isoformat(),),
         ).fetchall()
         runs = self._connection.execute(
             "SELECT started_at, distance_km FROM runs WHERE started_at >= ? AND started_at < ?",
@@ -201,7 +201,11 @@ class SqliteStore:
         ).fetchall()
 
         km_by_bucket = {
-            bucket.start_of(date.fromisoformat(row["date"])): 0.0 for row in synced_days
+            bucket.start_of(on): 0.0
+            for row in running_snapshots
+            for on in _days_with_fetched_runs(
+                date.fromisoformat(row["date"]), json.loads(row["value_json"]), start, end
+            )
         }
         for row in runs:
             at = bucket.start_of(datetime.fromisoformat(row["started_at"]).date())
@@ -350,3 +354,12 @@ def _run_from_row(row: sqlite3.Row) -> Run:
         elevation_gain_m=_optional_float(row["elevation_gain_m"]),
         avg_cadence=_optional_int(row["avg_cadence"]),
     )
+
+
+def _days_with_fetched_runs(
+    on: date, running_json: dict[str, object], start: date, end: date
+) -> list[date]:
+    week_start = running_json.get("week_start")
+    first = date.fromisoformat(week_start) if isinstance(week_start, str) else on
+    first, last = max(first, start), min(on, end)
+    return [first + timedelta(days=offset) for offset in range((last - first).days + 1)]

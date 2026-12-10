@@ -82,6 +82,7 @@ class SyncEngine:
         self._run_backfill = run_backfill
         self._tz = tz
         self._lock = threading.Lock()
+        self._garmin_lock = threading.Lock()
         self._inflight: Future[SyncOutcome] | None = None
         self._backfill_inflight: Future[BackfillSyncOutcome] | None = None
         self._state = "idle"
@@ -105,7 +106,8 @@ class SyncEngine:
             return future.result()
 
         try:
-            outcome = self._run_sync(trigger)
+            with self._garmin_lock:
+                outcome = self._run_sync(trigger)
         except BaseException as exc:
             with self._lock:
                 if self._inflight is future:
@@ -136,7 +138,8 @@ class SyncEngine:
             return future.result()
 
         try:
-            outcome = self._run_backfill_sync(days=days)
+            with self._garmin_lock:
+                outcome = self._run_backfill_sync(days=days)
         except BaseException as exc:
             with self._lock:
                 if self._backfill_inflight is future:

@@ -159,6 +159,12 @@ Response:
 A run that stored some data stays `idle` and lists the failed calls in `error`.
 `POST /api/sync` and `POST /api/backfill` return the same `state` and `error` for their own run.
 
+Only one Garmin run happens at a time.
+A `POST /api/sync` during a sync joins it and gets the same response.
+A `POST /api/backfill` during a backfill joins it the same way.
+A sync and a backfill wait for each other, so the second request responds only when its own run ends.
+If the first run started a Garmin cooldown, the second request gets `429`.
+
 ## GET /api/connection
 
 Query params: none.

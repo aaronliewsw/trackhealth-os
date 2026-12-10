@@ -28,10 +28,14 @@ class FakeTooManyRequestsError(Exception):
 
 
 class RefreshingTokenClient:
+    rejects_tokens = False
+
     def __init__(self) -> None:
-        self.token = ""
+        self.token = '{"di_token": null}'
 
     def loads(self, token: str) -> None:
+        if self.rejects_tokens:
+            raise FakeConnectionError("Token extraction loads() structurally failed")
         self.token = token
 
     def dumps(self) -> str:
@@ -52,7 +56,9 @@ def install_garmin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(auth, "_last_429_at", None)
     monkeypatch.setattr(auth.time, "sleep", lambda _seconds: None)
 
-    def install(error: BaseException | None) -> SqliteStore:
+    def install(error: BaseException | None, *, rejects_tokens: bool = False) -> SqliteStore:
+        monkeypatch.setattr(RefreshingTokenClient, "rejects_tokens", rejects_tokens)
+
         class RefreshThenFailingGarmin:
             def __init__(self, *_args: object, **_kwargs: object) -> None:
                 self.client = RefreshingTokenClient()
@@ -149,3 +155,12 @@ def test_backfill_keeps_a_refreshed_token_when_the_backfill_fails(install_garmin
 
     assert outcome.state == "error"
     assert store.load_token() == "refreshed-token"
+
+
+def test_a_stored_token_that_fails_to_load_is_never_overwritten(install_garmin) -> None:
+    store = install_garmin(None, rejects_tokens=True)
+
+    outcome = SyncEngine(store).trigger_sync()
+
+    assert outcome.state == "error"
+    assert store.load_token() == "stored-token"

@@ -71,7 +71,9 @@ the first day of the bucket. No bucket is cut at the start of the window.
 `complete` is true when the whole period of the bucket is over and inside the
 window. It is false for the bucket that holds today in `TH_TZ`, and for a
 bucket whose period runs past the window end, so a `sum` value such as steps
-for that bucket is a total so far. See ADR 0013.
+for that bucket is a total so far. `complete` describes the calendar period
+only. It does not say that every stored day in the bucket holds the final
+value for that day. See ADR 0013.
 
 ## GET /api/metrics/{metric}/readings
 

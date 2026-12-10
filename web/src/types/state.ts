@@ -145,6 +145,24 @@ export interface ReadingsResponse {
   factors: Record<string, string | number | boolean | null> | null;
 }
 
+export interface Run {
+  activity_id: string;
+  started_at: string;
+  distance_km: number;
+  duration_s: number;
+  avg_pace_min_per_km: number | null;
+  avg_hr: number | null;
+  max_hr: number | null;
+  activity_type: string;
+  elevation_gain_m: number | null;
+  avg_cadence: number | null;
+}
+
+export interface RunsResponse {
+  range: string;
+  runs: Run[];
+}
+
 export interface SyncStatusResponse {
   state: SyncState;
   last_success_at: string | null;

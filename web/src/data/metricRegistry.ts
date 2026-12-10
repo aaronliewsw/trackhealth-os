@@ -1,8 +1,8 @@
 import type { MetricKey, MetricValueMap, TrendAgg } from "../types";
+import type { NumberFormat } from "./format";
 
 type ValueField<K extends MetricKey> = Extract<keyof MetricValueMap[K], string>;
 
-export type NumberFormat = "integer" | "decimal1";
 export type MetricTone = "positive" | "average" | "alert";
 
 export interface SecondaryField<K extends MetricKey> {

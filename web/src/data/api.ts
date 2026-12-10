@@ -1,6 +1,7 @@
 import type {
   Connection,
   ReadingsResponse,
+  RunsResponse,
   SeriesResponse,
   StateResponse,
   SyncStatusResponse,
@@ -54,6 +55,15 @@ export async function fetchReadings(metric: string, on: string): Promise<Reading
   const searchParams = new URLSearchParams({ on });
   const path = `/api/metrics/${encodeURIComponent(metric)}/readings?${searchParams.toString()}`;
   return requestJson<ReadingsResponse>(path, {
+    headers: {
+      Accept: "application/json",
+    },
+  });
+}
+
+export async function fetchRuns(range: string): Promise<RunsResponse> {
+  const searchParams = new URLSearchParams({ range });
+  return requestJson<RunsResponse>(`/api/runs?${searchParams.toString()}`, {
     headers: {
       Accept: "application/json",
     },

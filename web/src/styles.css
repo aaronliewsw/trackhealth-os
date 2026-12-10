@@ -88,6 +88,7 @@ h3 {
 .sync-rail strong {
   font-family: var(--font-mono);
   font-feature-settings: "tnum" 1;
+  font-variant-ligatures: none;
   letter-spacing: 0;
 }
 
@@ -434,6 +435,14 @@ h3 {
   min-width: 0;
 }
 
+.metric-card__value--empty {
+  color: var(--secondary);
+}
+
+.metric-card__detail-line {
+  display: block;
+}
+
 .metric-card__unit {
   color: var(--secondary);
   font-family: var(--font-sans);
@@ -515,14 +524,17 @@ h3 {
 
 .metric-modal__headline-meta,
 .metric-modal__chart-head strong,
-.metric-modal__summary-grid dd,
-.metric-modal__factor-list dd {
+.metric-modal__summary-grid dd {
   font-family: var(--font-mono);
   font-feature-settings: "tnum" 1;
   letter-spacing: 0;
 }
 
 .metric-modal__headline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
   margin: var(--space-2) 0 0;
   color: var(--secondary);
   font-size: var(--text-body);
@@ -773,16 +785,14 @@ h3 {
   stroke: var(--positive);
 }
 
-.metric-modal__summary-grid,
-.metric-modal__factor-list {
+.metric-modal__summary-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2);
   margin: 0;
 }
 
-.metric-modal__summary-grid div,
-.metric-modal__factor-list div {
+.metric-modal__summary-grid div {
   min-width: 0;
   padding: var(--space-3);
   border: var(--line-hair);
@@ -790,8 +800,7 @@ h3 {
   background: var(--surface);
 }
 
-.metric-modal__summary-grid dt,
-.metric-modal__factor-list dt {
+.metric-modal__summary-grid dt {
   color: var(--secondary);
   font-size: var(--text-micro);
   font-weight: var(--weight-medium);
@@ -800,22 +809,12 @@ h3 {
   text-transform: uppercase;
 }
 
-.metric-modal__summary-grid dd,
-.metric-modal__factor-list dd {
+.metric-modal__summary-grid dd {
   margin: var(--space-1) 0 0;
   overflow-wrap: anywhere;
   color: var(--ink);
   font-size: var(--text-body);
   line-height: var(--leading-snug);
-}
-
-.metric-modal__factor-list dd {
-  color: var(--positive);
-}
-
-.metric-modal__factor-list {
-  padding-top: var(--space-3);
-  border-top: var(--line-hair);
 }
 
 .run-list {
@@ -987,8 +986,7 @@ h3 {
     width: 100%;
   }
 
-  .metric-modal__summary-grid,
-  .metric-modal__factor-list {
+  .metric-modal__summary-grid {
     width: 100%;
     grid-template-columns: 1fr;
   }

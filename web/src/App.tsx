@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
@@ -19,19 +18,12 @@ import {
   triggerSync,
   type ConnectPayload,
 } from "./data/api";
-import {
-  AVERAGE_LABELS,
-  OPTIMAL_LABELS,
-  metricDisplaySpecs,
-  type MetricDisplaySpec,
-  type MetricTone,
-} from "./data/metricRegistry";
+import { metricDisplaySpecs, type MetricDisplaySpec } from "./data/metricRegistry";
 import { formatNumber, toTitleCase, type NumberFormat } from "./data/format";
+import { cardLine, emptyValueText, metricFacts } from "./data/metricFacts";
+import { describeApiError, runBanner, runFailureBanner } from "./data/syncBanner";
+import { QualitativeBadge } from "./components/QualitativeBadge";
 import type { MetricKey, StateMetric, StateResponse } from "./types";
-
-type MetricBadgeStyle = CSSProperties & {
-  "--metric-badge-tone": string;
-};
 
 interface StatusBannerState {
   id: number;
@@ -108,73 +100,6 @@ function formatDate(value: string): string {
   }).format(new Date(`${value}T00:00:00`));
 }
 
-function describeApiError(unknownError: unknown, fallback: string): string {
-  if (unknownError instanceof ApiError) {
-    if (unknownError.status === 429) {
-      return "Garmin is cooling down requests right now. Wait a bit, then try again.";
-    }
-
-    if (unknownError.status === 503) {
-      return unknownError.detail
-        ? `TrackHealth needs a runtime setting before this can continue. ${unknownError.detail}`
-        : "TrackHealth needs a runtime setting before this can continue.";
-    }
-
-    return unknownError.detail ? `${fallback} ${unknownError.detail}` : fallback;
-  }
-
-  return unknownError instanceof Error ? unknownError.message : fallback;
-}
-
-const TONE_VAR: Record<MetricTone, string> = {
-  positive: "var(--positive)",
-  average: "var(--risk-medium)",
-  alert: "var(--accent)",
-};
-
-function qualitativeTone(
-  value: string | null,
-  tones?: Partial<Record<string, MetricTone>>,
-): string {
-  if (!value) {
-    return "var(--secondary)";
-  }
-
-  const normalized = value.trim().toLowerCase();
-  const perMetric = tones?.[normalized];
-  if (perMetric) {
-    return TONE_VAR[perMetric];
-  }
-  if (OPTIMAL_LABELS.has(normalized)) {
-    return "var(--positive)";
-  }
-  if (AVERAGE_LABELS.has(normalized)) {
-    return "var(--risk-medium)";
-  }
-  return "var(--accent)";
-}
-
-function secondaryText(metric: StateMetric, spec: MetricDisplaySpec): string {
-  const parts = spec.secondary
-    .map((item) => {
-      const raw = readField(metric.value, item.field);
-      const formatted = formatPrimitive(raw, item.format);
-
-      if (!formatted) {
-        return null;
-      }
-
-      const prefix = item.prefix ?? "";
-      const unit = item.unit ? ` ${item.unit}` : "";
-      const suffix = item.suffix ? ` ${item.suffix}` : "";
-
-      return `${prefix}${formatted}${unit}${suffix}`;
-    })
-    .filter(Boolean);
-
-  return parts.length > 0 ? parts.join(" / ") : "No contract value";
-}
-
 function MetricCard({
   metric,
   onOpen,
@@ -184,15 +109,10 @@ function MetricCard({
   onOpen: () => void;
   spec: MetricDisplaySpec;
 }) {
-  const primaryValue = formatPrimitive(readField(metric.value, spec.trendField), spec.valueFormat) ?? "--";
-  const qualitativeRaw = spec.qualitativeField
-    ? formatPrimitive(readField(metric.value, spec.qualitativeField))
-    : null;
-  const qualitativeLabel = qualitativeRaw ? toTitleCase(qualitativeRaw) : null;
-  const tone = qualitativeTone(qualitativeLabel, spec.tones);
-  const badgeStyle: MetricBadgeStyle = {
-    "--metric-badge-tone": tone,
-  };
+  const primaryValue = formatPrimitive(readField(metric.value, spec.trendField), spec.valueFormat);
+  const cardLines = metricFacts(spec.key, metric.value)
+    .filter((item) => item.card !== "hidden")
+    .map(cardLine);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Enter" || event.key === " ") {
@@ -214,20 +134,31 @@ function MetricCard({
           <p className="metric-card__section">{spec.section}</p>
           <h3>{metric.label || spec.label}</h3>
         </div>
-        {qualitativeLabel ? (
-          <span className="metric-card__badge" style={badgeStyle}>
-            <span aria-hidden="true" className="metric-card__dot" />
-            {qualitativeLabel}
-          </span>
-        ) : null}
+        <QualitativeBadge metric={metric} spec={spec} />
       </div>
 
       <div className="metric-card__stat">
-        <p className="metric-card__value">
-          <span>{primaryValue}</span>
-          {metric.unit ? <span className="metric-card__unit">{metric.unit}</span> : null}
-        </p>
-        <p className="metric-card__detail">{secondaryText(metric, spec)}</p>
+        {primaryValue === null ? (
+          <p className="metric-card__value metric-card__value--empty">
+            <span aria-hidden="true">{"\u2013"}</span>
+          </p>
+        ) : (
+          <p className="metric-card__value">
+            <span>{primaryValue}</span>
+            {metric.unit ? <span className="metric-card__unit">{metric.unit}</span> : null}
+          </p>
+        )}
+        {primaryValue === null ? (
+          <p className="metric-card__detail">{emptyValueText(spec.key)}</p>
+        ) : cardLines.length > 0 ? (
+          <p className="metric-card__detail">
+            {cardLines.slice(0, 2).map((line) => (
+              <span className="metric-card__detail-line" key={line}>
+                {line}
+              </span>
+            ))}
+          </p>
+        ) : null}
       </div>
     </article>
   );
@@ -433,14 +364,15 @@ export function App() {
 
     void triggerSync()
       .then((sync) => {
-        if (sync.state === "not_connected") {
-          showStatusBanner("note", "Connect Garmin before syncing.");
-        } else if (sync.error) {
-          showStatusBanner("note", `Sync finished with a note: ${sync.error}`);
+        const banner = runBanner("sync", sync);
+
+        if (banner.variant === "note") {
+          showStatusBanner(banner.variant, banner.message);
         }
       })
       .catch((unknownError: unknown) => {
-        showStatusBanner("note", describeApiError(unknownError, "Sync did not start."));
+        const banner = runFailureBanner("sync", unknownError);
+        showStatusBanner(banner.variant, banner.message);
       })
       .finally(() => {
         void refreshStateWithBanner("Sync finished, but state did not refresh.");
@@ -448,15 +380,18 @@ export function App() {
 
     void triggerBackfill()
       .then((backfill) => {
-        if (backfill.error) {
-          showStatusBanner("note", `History sync finished with a note: ${backfill.error}`);
+        const banner = runBanner("history", backfill);
+
+        if (banner.variant === "note") {
+          showStatusBanner(banner.variant, banner.message);
           return;
         }
 
-        showSuccessStatusBannerUnlessNote("History synced");
+        showSuccessStatusBannerUnlessNote(banner.message);
       })
       .catch((unknownError: unknown) => {
-        showStatusBanner("note", describeApiError(unknownError, "History sync did not start."));
+        const banner = runFailureBanner("history", unknownError);
+        showStatusBanner(banner.variant, banner.message);
       })
       .finally(() => {
         void refreshStateWithBanner("History sync finished, but state did not refresh.");
@@ -504,18 +439,13 @@ export function App() {
 
     try {
       const sync = await triggerSync();
-
-      if (sync.state === "not_connected") {
-        showStatusBanner("note", "Connect Garmin before syncing.");
-      } else if (sync.error) {
-        showStatusBanner("note", `Sync finished with a note: ${sync.error}`);
-      } else {
-        showStatusBanner("success", "Sync finished.");
-      }
+      const banner = runBanner("sync", sync);
+      showStatusBanner(banner.variant, banner.message);
 
       await refreshStateWithBanner("Sync finished, but state did not refresh.");
     } catch (unknownError) {
-      showStatusBanner("note", describeApiError(unknownError, "Sync did not start."));
+      const banner = runFailureBanner("sync", unknownError);
+      showStatusBanner(banner.variant, banner.message);
     } finally {
       setIsSyncing(false);
     }
@@ -592,7 +522,7 @@ export function App() {
       <main className="app-shell">
         <section className="state-panel" aria-live="polite">
           <p className="eyebrow">TrackHealth OS</p>
-          <h1>Loading contract state</h1>
+          <h1>Loading your dashboard</h1>
         </section>
       </main>
     );

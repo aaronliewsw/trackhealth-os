@@ -11,9 +11,19 @@ export interface MetricFact {
 
 type FactsFor = { [K in MetricKey]: (value: MetricValueMap[K]) => MetricFact[] };
 
-export const NO_READING_TODAY = "No reading yet today.";
+const EMPTY_VALUE_TEXT: Partial<Record<MetricKey, string>> = {
+  sleep: "No sleep recorded last night.",
+  hrv: "No HRV reading from last night.",
+  vo2_max: "No estimate yet.",
+  fitness_age: "No estimate yet.",
+  running: "No runs this week.",
+};
 
-const MACHINE_CODE = /^[A-Z0-9]+(?:_[A-Z0-9]+)+$/;
+export function emptyValueText(key: MetricKey): string {
+  return EMPTY_VALUE_TEXT[key] ?? "No reading yet today.";
+}
+
+const MACHINE_CODE = /^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+$/;
 
 export function readableText(value: string | null): string | null {
   const text = value?.trim() ?? "";

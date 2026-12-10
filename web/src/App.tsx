@@ -20,7 +20,7 @@ import {
 } from "./data/api";
 import { metricDisplaySpecs, type MetricDisplaySpec } from "./data/metricRegistry";
 import { formatNumber, toTitleCase, type NumberFormat } from "./data/format";
-import { NO_READING_TODAY, cardLine, metricFacts } from "./data/metricFacts";
+import { cardLine, emptyValueText, metricFacts } from "./data/metricFacts";
 import { QualitativeBadge } from "./components/QualitativeBadge";
 import type { MetricKey, StateMetric, StateResponse } from "./types";
 
@@ -165,15 +165,17 @@ function MetricCard({
             {metric.unit ? <span className="metric-card__unit">{metric.unit}</span> : null}
           </p>
         )}
-        <p className="metric-card__detail">
-          {primaryValue === null
-            ? NO_READING_TODAY
-            : cardLines.slice(0, 2).map((line) => (
-                <span className="metric-card__detail-line" key={line}>
-                  {line}
-                </span>
-              ))}
-        </p>
+        {primaryValue === null ? (
+          <p className="metric-card__detail">{emptyValueText(spec.key)}</p>
+        ) : cardLines.length > 0 ? (
+          <p className="metric-card__detail">
+            {cardLines.slice(0, 2).map((line) => (
+              <span className="metric-card__detail-line" key={line}>
+                {line}
+              </span>
+            ))}
+          </p>
+        ) : null}
       </div>
     </article>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardLine, metricFacts } from "./metricFacts";
+import { cardLine, emptyValueText, metricFacts, readableText } from "./metricFacts";
 
 describe("metricFacts", () => {
   it("hides Garmin's raw HRV feedback code", () => {
@@ -52,5 +52,23 @@ describe("metricFacts", () => {
 
   it("drops every fact for an empty value", () => {
     expect(metricFacts("body_battery", { high: null, low: null, most_recent: null, charged: null, drained: null })).toEqual([]);
+  });
+});
+
+describe("empty values", () => {
+  it("says what is missing in the metric's own time frame", () => {
+    expect(emptyValueText("sleep")).toBe("No sleep recorded last night.");
+    expect(emptyValueText("hrv")).toBe("No HRV reading from last night.");
+    expect(emptyValueText("vo2_max")).toBe("No estimate yet.");
+    expect(emptyValueText("fitness_age")).toBe("No estimate yet.");
+    expect(emptyValueText("steps")).toBe("No reading yet today.");
+  });
+});
+
+describe("readableText", () => {
+  it("hides machine codes in any letter case and keeps plain words", () => {
+    expect(readableText("hrv_unbalanced_12")).toBeNull();
+    expect(readableText("HRV_UNBALANCED_12")).toBeNull();
+    expect(readableText("Listen To Your Body")).toBe("Listen To Your Body");
   });
 });

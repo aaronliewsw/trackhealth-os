@@ -15,7 +15,7 @@ import type { MetricDisplaySpec } from "../data/metricRegistry";
 import { buildRangeView, shownRangeView, showsBaselineBand, type RangeData, type RangeView } from "../data/rangeView";
 import { RANGE_KEYS, type RangeKey } from "../data/timeline";
 import type { MetricKey, ReadingsResponse, Run, StateMetric } from "../types";
-import { NO_READING_TODAY, metricFacts } from "../data/metricFacts";
+import { emptyValueText, metricFacts } from "../data/metricFacts";
 import { Chart, type ChartBand, type ChartPoint } from "./Chart";
 import { QualitativeBadge } from "./QualitativeBadge";
 
@@ -268,25 +268,6 @@ function FactGrid({ metric, spec }: { metric: StateMetric; spec: MetricDisplaySp
   );
 }
 
-function FactorList({ metric, factors }: { metric: StateMetric; factors: ReadingsResponse["factors"] }) {
-  const entries = Object.entries(factors ?? {}).filter(([key, value]) => !(key in metric.value) && value !== null);
-
-  if (entries.length === 0) {
-    return null;
-  }
-
-  return (
-    <dl className="metric-modal__factor-list">
-      {entries.map(([key, value]) => (
-        <div key={key}>
-          <dt>{toTitleCase(key)}</dt>
-          <dd>{formatPrimitive(value)}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 function MetricDetailPanel({
   metric,
   spec,
@@ -323,15 +304,7 @@ function MetricDetailPanel({
         </div>
       ) : null}
 
-      {spec.key === "training_readiness" ? (
-        <div className="metric-modal__reading-block">
-          {readingsLoading ? <div className="metric-modal__empty">Loading factors.</div> : null}
-          {readingsError ? <div className="metric-modal__empty">{readingsError}</div> : null}
-        </div>
-      ) : null}
-
       <FactGrid metric={metric} spec={spec} />
-      <FactorList factors={readings?.factors ?? null} metric={metric} />
     </section>
   );
 }
@@ -341,13 +314,14 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
   const [loaded, setLoaded] = useState<LoadedRange | null>(null);
   const [rangeLoading, setRangeLoading] = useState(true);
   const [rangeError, setRangeError] = useState<string | null>(null);
+  const [rangeAttempt, setRangeAttempt] = useState(0);
   const [readings, setReadings] = useState<ReadingsResponse | null>(null);
   const [readingsLoading, setReadingsLoading] = useState(false);
   const [readingsError, setReadingsError] = useState<string | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const label = metric.label || spec.label;
   const primaryValue = formatPrimitive(readField(metric.value, spec.trendField), spec.valueFormat);
-  const shouldFetchReadings = metric.has_readings || spec.hasReadings || spec.key === "training_readiness";
+  const shouldFetchReadings = metric.has_readings || spec.hasReadings;
 
   useEffect(() => {
     closeButtonRef.current?.focus();
@@ -399,7 +373,7 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
     return () => {
       stale = true;
     };
-  }, [range, spec]);
+  }, [range, rangeAttempt, spec]);
 
   useEffect(() => {
     let stale = false;
@@ -454,7 +428,7 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
     [dashboardDate, loaded, metric, spec],
   );
   const runs = loaded?.data.kind === "runs" ? loaded.data.runs : null;
-  const headlineMeta = primaryValue === null ? NO_READING_TODAY : withUnit(primaryValue, metricUnit(metric, spec));
+  const headlineMeta = primaryValue === null ? emptyValueText(spec.key) : withUnit(primaryValue, metricUnit(metric, spec));
   const rangeView = shownRangeView(view, range, rangeError !== null);
   const statusMessage = loaded && rangeLoading ? `Loading ${range}.` : loaded && rangeError ? rangeError : null;
 
@@ -496,6 +470,9 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
               key={option}
               onClick={(event) => {
                 event.stopPropagation();
+                if (option === range && rangeError) {
+                  setRangeAttempt((attempt) => attempt + 1);
+                }
                 setRange(option);
               }}
               onMouseDown={(event) => event.stopPropagation()}

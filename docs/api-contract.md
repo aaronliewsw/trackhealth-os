@@ -33,6 +33,9 @@ Response:
 
 `connection.state` is one of `connected | disconnected | needs_mfa | expired`.
 
+`date` is the latest Daily Snapshot date, or today in `TH_TZ` when the
+Instance has no snapshot.
+
 ## GET /api/metrics/{metric}/series
 
 Query params:
@@ -117,7 +120,7 @@ Response:
 }
 ```
 
-The window ends on the latest Daily Snapshot date, or today UTC when the Instance has no snapshot. `1d`, `7d`, `4w`, and `1y` cover 1, 7, 28, and 365 calendar days, including that end date. Each stored run whose local start date falls in the window is returned, newest first. `started_at` is local wall time with no timezone. `avg_pace_min_per_km`, `avg_hr`, `max_hr`, `elevation_gain_m`, and `avg_cadence` are null when absent. An empty window returns an empty `runs` array.
+The window ends on the latest Daily Snapshot date, or today in `TH_TZ` when the Instance has no snapshot. `1d`, `7d`, `4w`, and `1y` cover 1, 7, 28, and 365 calendar days, including that end date. Each stored run whose local start date falls in the window is returned, newest first. `started_at` is local wall time with no timezone. `avg_pace_min_per_km`, `avg_hr`, `max_hr`, `elevation_gain_m`, and `avg_cadence` are null when absent. An empty window returns an empty `runs` array.
 
 ## GET /api/metrics
 

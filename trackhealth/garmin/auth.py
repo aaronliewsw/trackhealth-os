@@ -38,8 +38,9 @@ class GarminSessionExpired(RuntimeError):
 class GarminRateLimitCooldown(RuntimeError):
     """Raised when Garmin returned HTTP 429 or the local cooldown is active."""
 
-    def __init__(self, remaining_seconds: int) -> None:
+    def __init__(self, remaining_seconds: int, token: str | None = None) -> None:
         self.remaining_seconds = remaining_seconds
+        self.token = token
         super().__init__(
             "Garmin rate-limited this Instance; retrying now may extend the cooldown. "
             f"Wait at least {remaining_seconds} seconds before another login attempt."
@@ -81,10 +82,10 @@ def resume(token: str) -> Any:
         _load_token(client, token)
         _load_profile_and_settings(client)
     except too_many_requests as exc:
-        raise _record_429() from exc
+        raise _record_429_keeping_token(client) from exc
     except (auth_error, connection_error) as exc:
         if _error_mentions_429(exc):
-            raise _record_429() from exc
+            raise _record_429_keeping_token(client) from exc
         if _error_mentions_auth_expiry(exc):
             raise GarminSessionExpired() from exc
         raise
@@ -145,6 +146,15 @@ def _record_429() -> GarminRateLimitCooldown:
     global _last_429_at
     _last_429_at = time.time()
     return GarminRateLimitCooldown(COOLDOWN_SECONDS)
+
+
+def _record_429_keeping_token(client: Any) -> GarminRateLimitCooldown:
+    cooldown = _record_429()
+    try:
+        cooldown.token = _dump_token(client)
+    except Exception:
+        cooldown.token = None
+    return cooldown
 
 
 def _garmin_imports() -> tuple[type[Any], type[Exception], type[Exception], type[Exception]]:

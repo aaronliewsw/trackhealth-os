@@ -208,6 +208,9 @@ class SyncEngine:
             dumped = auth.dump_token(client)
         except Exception:
             return [_TOKEN_PERSISTENCE_NOTE]
+        return self._save_rotated_token(dumped, previous)
+
+    def _save_rotated_token(self, dumped: str | None, previous: str) -> list[str]:
         if dumped and dumped != previous:
             try:
                 self._store.write(SyncBatch(snapshots=[], token=dumped))
@@ -220,6 +223,13 @@ class SyncEngine:
             self._state = state
             self._last_error = error
 
+    def _resume_keeping_token(self, token: str) -> Any:
+        try:
+            return self._resume(token)
+        except GarminRateLimitCooldown as exc:
+            self._save_rotated_token(exc.token, token)
+            raise
+
     def _run_sync(self, trigger: str) -> SyncOutcome:
         _ = trigger
         try:
@@ -231,7 +241,7 @@ class SyncEngine:
                     self._last_error = None
                 return SyncOutcome(state="not_connected", errors=[], last_success_at=None)
 
-            client = self._resume(token)
+            client = self._resume_keeping_token(token)
             try:
                 pull_outcome = self._run_pull(client, self._store, token=token, tz=self._tz)
             except GarminRateLimitCooldown:
@@ -291,7 +301,7 @@ class SyncEngine:
                     last_success_at=None,
                 )
 
-            client = self._resume(token)
+            client = self._resume_keeping_token(token)
             backfill_outcome = self._run_backfill(
                 client,
                 self._store,

@@ -38,6 +38,7 @@ def install_garmin(
     monkeypatch: pytest.MonkeyPatch,
     library_retries: int | None,
     error: str = LIBRARY_RETRIES,
+    invalid_replies: int = 0,
 ) -> tuple[list[str], list[Any]]:
     requests: list[str] = []
     clients: list[Any] = []
@@ -57,6 +58,9 @@ def install_garmin(
             clients.append(self)
 
         def connectapi(self, path: str) -> Any:
+            if len(requests) < invalid_replies:
+                requests.append(path)
+                return "<html>maintenance</html>"
             retries = getattr(self, "retry_attempts", 0) if error == LIBRARY_RETRIES else 0
             for _attempt in range(retries + 1):
                 requests.append(path)
@@ -85,6 +89,20 @@ def test_a_failing_profile_request_is_retried_by_exactly_one_layer(
     monkeypatch: pytest.MonkeyPatch, library_retries: int | None, error: str
 ) -> None:
     requests, _clients = install_garmin(monkeypatch, library_retries, error)
+
+    with pytest.raises(FakeConnectionError):
+        auth.resume(unexpired_token())
+
+    assert len(requests) == 3
+
+
+@pytest.mark.parametrize("invalid_replies", [1, 2])
+def test_an_invalid_profile_reply_then_a_503_stays_on_one_layer(
+    monkeypatch: pytest.MonkeyPatch, invalid_replies: int
+) -> None:
+    requests, _clients = install_garmin(
+        monkeypatch, library_retries=3, invalid_replies=invalid_replies
+    )
 
     with pytest.raises(FakeConnectionError):
         auth.resume(unexpired_token())

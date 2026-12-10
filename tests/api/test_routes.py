@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -492,8 +491,9 @@ def _metric_values() -> dict[str, object]:
     }
 
 
-def _zone_whose_date_differs_from_utc() -> str:
-    return "Etc/GMT-14" if datetime.now(UTC).hour >= 10 else "Etc/GMT+12"
+
+KUALA_LUMPUR = "Asia/Kuala_Lumpur"
+KL_0130_ON_DEC_10 = datetime(2026, 12, 9, 17, 30, tzinfo=UTC)
 
 
 def _empty_app_in_zone(tmp_path: Path, tz: str, store: SqliteStore) -> Any:
@@ -505,27 +505,28 @@ def _empty_app_in_zone(tmp_path: Path, tz: str, store: SqliteStore) -> Any:
     )
 
 
-def test_state_date_before_first_sync_is_today_in_th_tz(tmp_path: Path) -> None:
-    tz = _zone_whose_date_differs_from_utc()
+def test_state_date_before_first_sync_is_today_in_th_tz(
+    tmp_path: Path, freeze_api_clock: Callable[[datetime], None]
+) -> None:
+    freeze_api_clock(KL_0130_ON_DEC_10)
     store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
-    app = _empty_app_in_zone(tmp_path, tz, store)
+    app = _empty_app_in_zone(tmp_path, KUALA_LUMPUR, store)
 
     with TestClient(app) as client:
         response = client.get("/api/state")
 
     assert response.status_code == 200
-    local_today = datetime.now(ZoneInfo(tz)).date()
-    assert local_today != datetime.now(UTC).date()
-    assert response.json()["date"] == local_today.isoformat()
+    assert response.json()["date"] == "2026-12-10"
 
 
-def test_runs_before_first_sync_include_a_run_from_today_in_th_tz(tmp_path: Path) -> None:
-    tz = _zone_whose_date_differs_from_utc()
-    local_today = datetime.now(ZoneInfo(tz)).date()
+def test_runs_before_first_sync_include_a_run_from_today_in_th_tz(
+    tmp_path: Path, freeze_api_clock: Callable[[datetime], None]
+) -> None:
+    freeze_api_clock(KL_0130_ON_DEC_10)
     store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
     run_today = Run(
         activity_id="300",
-        started_at=datetime.combine(local_today, datetime.min.time()),
+        started_at=datetime(2026, 12, 10, 0, 45),
         distance_km=5.0,
         duration_s=1800,
         avg_pace_min_per_km=6.0,
@@ -534,7 +535,7 @@ def test_runs_before_first_sync_include_a_run_from_today_in_th_tz(tmp_path: Path
         activity_type="running",
     )
     store.write(SyncBatch(snapshots=[], runs=[run_today]))
-    app = _empty_app_in_zone(tmp_path, tz, store)
+    app = _empty_app_in_zone(tmp_path, KUALA_LUMPUR, store)
 
     with TestClient(app) as client:
         response = client.get("/api/runs?range=1d")

@@ -16,6 +16,7 @@ from trackhealth.metrics.registry import (
     metric_numeric_value,
     resolve_metric_agg,
 )
+from trackhealth.metrics.running import running_km_by_day
 from trackhealth.store.interface import (
     Bucket,
     DailySnapshot,
@@ -108,19 +109,19 @@ class FakeStore:
         ]
 
     def _run_distance_series(self, start: date, end: date, bucket: Bucket) -> list[SeriesPoint]:
+        km_by_day = running_km_by_day(
+            (
+                (on, snapshot.values["running"])
+                for on, snapshot in self.snapshots.items()
+                if isinstance(snapshot.values.get("running"), RunningValue)
+            ),
+            ((run.started_at.date(), run.distance_km) for run in self.stored_runs.values()),
+        )
         km_by_bucket: dict[date, float] = {}
-        for on, snapshot in self.snapshots.items():
-            running = snapshot.values.get("running")
-            if not isinstance(running, RunningValue):
-                continue
-            first = date.fromisoformat(running.week_start) if running.week_start else on
-            day = max(first, start)
-            while day <= min(on, end):
-                km_by_bucket[bucket.start_of(day)] = 0.0
-                day += timedelta(days=1)
-        for run in self.runs(start, end):
-            at = bucket.start_of(run.started_at.date())
-            km_by_bucket[at] = km_by_bucket.get(at, 0.0) + run.distance_km
+        for on, km in km_by_day.items():
+            if start <= on <= end:
+                at = bucket.start_of(on)
+                km_by_bucket[at] = km_by_bucket.get(at, 0.0) + km
         return [SeriesPoint(at=at, value=round(km, 3)) for at, km in sorted(km_by_bucket.items())]
 
     def readings(self, metric: str, on: date) -> list[Reading]:

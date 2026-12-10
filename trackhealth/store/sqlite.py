@@ -15,6 +15,7 @@ from trackhealth.metrics.registry import (
     metric_value_to_json,
     resolve_metric_agg,
 )
+from trackhealth.metrics.running import running_km_by_day
 from trackhealth.store.interface import (
     Bucket,
     DailySnapshot,
@@ -188,28 +189,40 @@ class SqliteStore:
             ]
 
     def _run_distance_series(self, start: date, end: date, bucket: Bucket) -> list[SeriesPoint]:
-        running_snapshots = self._connection.execute(
-            "SELECT date, value_json FROM snapshots WHERE metric = 'running' AND date >= ?",
-            (start.isoformat(),),
+        first, last = start - timedelta(days=6), end + timedelta(days=6)
+        running_rows = self._connection.execute(
+            """
+            SELECT date, value_json FROM snapshots
+            WHERE metric = 'running' AND date >= ? AND date <= ?
+            """,
+            (first.isoformat(), last.isoformat()),
         ).fetchall()
-        runs = self._connection.execute(
+        run_rows = self._connection.execute(
             "SELECT started_at, distance_km FROM runs WHERE started_at >= ? AND started_at < ?",
             (
-                datetime.combine(start, time.min).isoformat(),
-                datetime.combine(end + timedelta(days=1), time.min).isoformat(),
+                datetime.combine(first, time.min).isoformat(),
+                datetime.combine(last + timedelta(days=1), time.min).isoformat(),
             ),
         ).fetchall()
 
-        km_by_bucket = {
-            bucket.start_of(on): 0.0
-            for row in running_snapshots
-            for on in _days_with_fetched_runs(
-                date.fromisoformat(row["date"]), json.loads(row["value_json"]), start, end
-            )
-        }
-        for row in runs:
-            at = bucket.start_of(datetime.fromisoformat(row["started_at"]).date())
-            km_by_bucket[at] = km_by_bucket.get(at, 0.0) + row["distance_km"]
+        km_by_day = running_km_by_day(
+            (
+                (
+                    date.fromisoformat(row["date"]),
+                    metric_value_from_json("running", json.loads(row["value_json"])),
+                )
+                for row in running_rows
+            ),
+            (
+                (datetime.fromisoformat(row["started_at"]).date(), row["distance_km"])
+                for row in run_rows
+            ),
+        )
+        km_by_bucket: dict[date, float] = {}
+        for on, km in km_by_day.items():
+            if start <= on <= end:
+                at = bucket.start_of(on)
+                km_by_bucket[at] = km_by_bucket.get(at, 0.0) + km
         return [SeriesPoint(at=at, value=round(km, 3)) for at, km in sorted(km_by_bucket.items())]
 
     def readings(self, metric: str, on: date) -> list[Reading]:
@@ -354,12 +367,3 @@ def _run_from_row(row: sqlite3.Row) -> Run:
         elevation_gain_m=_optional_float(row["elevation_gain_m"]),
         avg_cadence=_optional_int(row["avg_cadence"]),
     )
-
-
-def _days_with_fetched_runs(
-    on: date, running_json: dict[str, object], start: date, end: date
-) -> list[date]:
-    week_start = running_json.get("week_start")
-    first = date.fromisoformat(week_start) if isinstance(week_start, str) else on
-    first, last = max(first, start), min(on, end)
-    return [first + timedelta(days=offset) for offset in range((last - first).days + 1)]

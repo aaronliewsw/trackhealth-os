@@ -69,16 +69,19 @@ def test_a_day_whose_final_fetch_failed_is_finalized_by_the_next_sync(tmp_path: 
     ]
 
 
-def test_daily_sync_after_a_backfill_asks_only_for_today_and_yesterday(tmp_path: Path) -> None:
+def test_daily_syncs_after_a_backfill_close_each_day_once(tmp_path: Path) -> None:
     store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
     first = date(2026, 6, 1)
     history = {(first + timedelta(days=n)).isoformat(): steps(7000 + n, 20) for n in range(30)}
     backfill(DailyStatsClient(history), store, days=28, tz=TZ, today=date(2026, 6, 29))
-    client = DailyStatsClient(history)
+    first_sync = DailyStatsClient(history)
+    later_sync = DailyStatsClient(history)
 
-    pull(client, store, now=at(30, 6, 9), tz=TZ)
+    pull(first_sync, store, now=at(30, 6, 9), tz=TZ)
+    pull(later_sync, store, now=at(30, 6, 12), tz=TZ)
 
-    assert sorted(set(client.stats_calls)) == ["2026-06-29", "2026-06-30"]
+    assert sorted(set(first_sync.stats_calls)) == ["2026-06-28", "2026-06-29", "2026-06-30"]
+    assert sorted(set(later_sync.stats_calls)) == ["2026-06-29", "2026-06-30"]
 
 
 def test_only_past_days_with_a_final_value_are_marked_final(tmp_path: Path) -> None:
@@ -106,10 +109,7 @@ def test_backfill_marks_the_past_days_it_wrote_and_not_today(tmp_path: Path) -> 
         today=date(2026, 6, 30),
     )
 
-    assert store.final_days(date(2026, 6, 20), date(2026, 6, 30)) == {
-        date(2026, 6, 27),
-        date(2026, 6, 29),
-    }
+    assert store.final_days(date(2026, 6, 20), date(2026, 6, 30)) == {date(2026, 6, 27)}
 
 
 def test_yesterday_stays_open_after_an_early_morning_sync(tmp_path: Path) -> None:
@@ -146,3 +146,4 @@ def test_backfill_bulk_history_never_erases_a_final_day(tmp_path: Path) -> None:
     assert store.series("steps", date(2026, 6, 27), date(2026, 6, 27)) == [
         SeriesPoint(at=date(2026, 6, 27), value=12000.0)
     ]
+

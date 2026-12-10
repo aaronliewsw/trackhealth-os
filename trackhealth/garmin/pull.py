@@ -31,6 +31,7 @@ from trackhealth.store.interface import DailySnapshot, Reading, Run, Store, Sync
 T = TypeVar("T")
 
 FINALIZE_DAYS = 7
+FINAL_AFTER_DAYS = 2
 
 
 class GarminClient(Protocol):
@@ -106,6 +107,7 @@ def backfill(
     backfill_dates = [active_today - timedelta(days=offset) for offset in range(max(0, days))]
     errors: list[str] = []
     written_dates: set[date] = set()
+    final_dates: set[date] = set()
     runs_written = 0
     stats_for = _stats_reader(client)
 
@@ -113,7 +115,11 @@ def backfill(
         if not values:
             return
         steps = values.get("steps")
-        is_final = on < active_today and isinstance(steps, StepsValue) and steps.total is not None
+        is_final = (
+            _can_be_final(on, active_today)
+            and isinstance(steps, StepsValue)
+            and steps.total is not None
+        )
         store.write(
             SyncBatch(
                 snapshots=[DailySnapshot(on=on, values=values)],
@@ -121,6 +127,8 @@ def backfill(
             )
         )
         written_dates.add(on)
+        if is_final:
+            final_dates.add(on)
 
     def stop_for_cooldown(exc: GarminRateLimitCooldown) -> BackfillOutcome:
         errors.append(f"rate_limited: {short_error(exc)}")
@@ -225,7 +233,9 @@ def backfill(
             vo2_date, vo2_value = vo2
             write_snapshot(vo2_date, {"vo2_max": vo2_value})
 
-        _write_bulk_steps_history(client, store, active_today, written_dates, errors)
+        _write_bulk_steps_history(
+            client, store, active_today, written_dates, final_dates, errors
+        )
     except GarminRateLimitCooldown as exc:
         return stop_for_cooldown(exc)
 
@@ -299,7 +309,8 @@ def build_sync_batch(
         )
         if final_steps is not None and final_steps.total is not None:
             final_values["steps"] = final_steps
-            finalized.append(day)
+            if _can_be_final(day, active_now.date()):
+                finalized.append(day)
 
         final_stress = safe_metric(
             f"stress ({label})", errors, lambda cdate=cdate: parse_stress(stats_for(cdate))
@@ -375,6 +386,10 @@ def build_sync_batch(
         final_days=finalized,
     )
     return PullOutcome(batch=batch, errors=tuple(errors))
+
+
+def _can_be_final(day: date, today: date) -> bool:
+    return day <= today - timedelta(days=FINAL_AFTER_DAYS)
 
 
 def _days_to_finalize(today: date, final_days: set[date] | frozenset[date]) -> list[date]:
@@ -497,16 +512,13 @@ def _write_bulk_steps_history(
     store: Store,
     active_today: date,
     written_dates: set[date],
+    final_dates: set[date],
     errors: list[str],
 ) -> None:
     endpoint = getattr(client, "get_daily_steps", None)
     if not callable(endpoint):
-        # This garminconnect build has no range endpoint, so the per-day get_stats loop above
-        # is the Steps backfill path.
         return
 
-    # garminconnect exposes get_daily_steps(start, end), which internally chunks Garmin's
-    # 28-day limit. Use it for roughly one year of historical Steps without tight retries.
     start = active_today - timedelta(days=364)
     records = safe_metric(
         "steps_history",
@@ -521,11 +533,10 @@ def _write_bulk_steps_history(
         if not isinstance(record, Mapping):
             continue
         on = _step_record_date(record)
-        if on is None:
+        steps = parse_steps(_normalise_step_record(record))
+        if on is None or on in final_dates or steps.total is None:
             continue
-        snapshots.append(
-            DailySnapshot(on=on, values={"steps": parse_steps(_normalise_step_record(record))})
-        )
+        snapshots.append(DailySnapshot(on=on, values={"steps": steps}))
 
     if snapshots:
         store.write(SyncBatch(snapshots=snapshots))

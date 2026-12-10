@@ -226,8 +226,8 @@ class SyncEngine:
     def _resume_keeping_token(self, token: str) -> Any:
         try:
             return self._resume(token)
-        except GarminRateLimitCooldown as exc:
-            self._save_rotated_token(exc.token, token)
+        except Exception as exc:
+            self._save_rotated_token(getattr(exc, "refreshed_token", None), token)
             raise
 
     def _run_sync(self, trigger: str) -> SyncOutcome:
@@ -244,7 +244,7 @@ class SyncEngine:
             client = self._resume_keeping_token(token)
             try:
                 pull_outcome = self._run_pull(client, self._store, token=token, tz=self._tz)
-            except GarminRateLimitCooldown:
+            except Exception:
                 self._persist_rotated_token(client, token)
                 raise
             token_notes = self._persist_rotated_token(client, token)
@@ -252,7 +252,7 @@ class SyncEngine:
             raise
         except GarminSessionExpired as exc:
             with self._lock:
-                if self._store.load_token() == token:
+                if self._store.load_token() in (token, getattr(exc, "refreshed_token", None)):
                     self._auth_expired = True
                 self._state = "error"
                 self._last_error = str(exc)
@@ -302,18 +302,22 @@ class SyncEngine:
                 )
 
             client = self._resume_keeping_token(token)
-            backfill_outcome = self._run_backfill(
-                client,
-                self._store,
-                days=days,
-                tz=self._tz,
-            )
+            try:
+                backfill_outcome = self._run_backfill(
+                    client,
+                    self._store,
+                    days=days,
+                    tz=self._tz,
+                )
+            except Exception:
+                self._persist_rotated_token(client, token)
+                raise
             token_notes = self._persist_rotated_token(client, token)
         except (MissingEncryptionKey, GarminRateLimitCooldown):
             raise
         except GarminSessionExpired as exc:
             with self._lock:
-                if self._store.load_token() == token:
+                if self._store.load_token() in (token, getattr(exc, "refreshed_token", None)):
                     self._auth_expired = True
                 self._record_backfill_status("error", str(exc))
                 last_success_at = self._last_success_at

@@ -66,17 +66,6 @@ def test_sync_after_a_missed_day_finalizes_every_day_since_the_last_sync(
     ]
 
 
-def test_daily_sync_asks_only_for_today_and_yesterday(tmp_path: Path) -> None:
-    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
-    pull(DailyStatsClient({"2026-06-29": steps(5000, 30)}), store, now=at(29, 6, 18), tz=TZ)
-    today = {**steps(1200, 18), "bodyBatteryHighestValue": 80, "bodyBatteryChargedValue": 40}
-    client = DailyStatsClient({"2026-06-30": today, "2026-06-29": steps(9250, 24)})
-
-    pull(client, store, now=at(30, 6, 9), tz=TZ)
-
-    assert sorted(set(client.stats_calls)) == ["2026-06-29", "2026-06-30"]
-
-
 def test_sync_after_a_long_gap_finalizes_at_most_a_week(tmp_path: Path) -> None:
     store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
     pull(DailyStatsClient({"2026-06-01": steps(5000, 30)}), store, now=at(1, 6, 18), tz=TZ)

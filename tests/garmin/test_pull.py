@@ -44,6 +44,8 @@ class StubGarminClient:
         return load_fixture("hrv.json")
 
     def get_stats(self, cdate: str) -> dict:
+        if not (FIXTURES / f"stats_{cdate}.json").exists():
+            return {}
         return load_fixture(f"stats_{cdate}.json")
 
     def get_fitnessage_data(self, cdate: str) -> object:

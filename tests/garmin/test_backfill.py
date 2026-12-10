@@ -239,8 +239,8 @@ def test_backfill_upserts_a_repeated_activity_id(tmp_path: Path) -> None:
     assert first.days_written == 3
     assert second.days_written == 3
     assert client.activity_windows == [
-        ("2026-06-28", "2026-06-30", "running"),
-        ("2026-06-28", "2026-06-30", "running"),
+        ("2025-06-30", "2026-06-30", "running"),
+        ("2025-06-30", "2026-06-30", "running"),
     ]
     expected = Run(
         activity_id="run-1",

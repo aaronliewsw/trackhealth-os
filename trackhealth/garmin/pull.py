@@ -25,13 +25,14 @@ from trackhealth.garmin.parsers import (
     parse_training_readiness,
     parse_vo2max,
 )
-from trackhealth.metrics.registry import RunningValue, StepsValue, StressValue, Vo2MaxValue
+from trackhealth.metrics.registry import StepsValue, StressValue, Vo2MaxValue
 from trackhealth.store.interface import DailySnapshot, Reading, Run, Store, SyncBatch
 
 T = TypeVar("T")
 
 FINALIZE_DAYS = 7
 FINAL_AFTER_DAYS = 2
+RUN_HISTORY_DAYS = 365
 
 
 class GarminClient(Protocol):
@@ -89,7 +90,14 @@ def pull(
     """Pull Garmin data, write one SyncBatch transaction, and return the outcome."""
     active_today = _active_now(now, tz).date()
     final_days = store.final_days(active_today - timedelta(days=FINALIZE_DAYS), active_today)
-    outcome = build_sync_batch(client, token=token, now=now, tz=tz, final_days=final_days)
+    outcome = build_sync_batch(
+        client,
+        token=token,
+        now=now,
+        tz=tz,
+        final_days=final_days,
+        runs_since=_runs_since(store.latest_day("running"), active_today),
+    )
     store.write(outcome.batch)
     return outcome
 
@@ -130,6 +138,28 @@ def backfill(
         return BackfillOutcome(
             days_written=len(written_dates), errors=tuple(errors), runs_written=runs_written
         )
+
+    runs_since = _monday(active_today - timedelta(days=RUN_HISTORY_DAYS - 1))
+    try:
+        activities = safe_metric(
+            "running",
+            errors,
+            lambda: client.get_activities_by_date(
+                runs_since.isoformat(), active_today.isoformat(), "running"
+            ),
+        )
+    except GarminRateLimitCooldown as exc:
+        return stop_for_cooldown(exc)
+    if activities is not None:
+        parsed_runs = parse_runs(activities)
+        store.write(
+            SyncBatch(
+                snapshots=_running_weeks(activities, runs_since, active_today),
+                runs=parsed_runs,
+                runs_between=(runs_since, active_today),
+            )
+        )
+        runs_written = len(parsed_runs)
 
     for on in backfill_dates:
         cdate = on.isoformat()
@@ -208,21 +238,6 @@ def backfill(
         write_snapshot(on, values)
 
     try:
-        run_start = (active_today - timedelta(days=days - 1)).isoformat()
-        run_end = active_today.isoformat()
-        activities = safe_metric(
-            "running",
-            errors,
-            lambda start=run_start, end=run_end: client.get_activities_by_date(
-                start, end, "running"
-            ),
-        )
-        if activities is not None:
-            parsed_runs = parse_runs(activities)
-            if parsed_runs:
-                store.write(SyncBatch(snapshots=[], runs=parsed_runs))
-                runs_written = len(parsed_runs)
-
         vo2 = safe_metric("vo2_max", errors, lambda: latest_vo2max_with_date(client))
         if vo2 is not None:
             vo2_date, vo2_value = vo2
@@ -246,12 +261,12 @@ def build_sync_batch(
     now: datetime | None = None,
     tz: str = "UTC",
     final_days: set[date] | frozenset[date] = frozenset(),
+    runs_since: date | None = None,
 ) -> PullOutcome:
     active_now = _active_now(now, tz)
     today = active_now.date().isoformat()
     yesterday = (active_now - timedelta(days=1)).date().isoformat()
     week_start_dt = active_now.date() - timedelta(days=active_now.weekday())
-    week_start = week_start_dt.isoformat()
     recent_dates = [(active_now.date() - timedelta(days=offset)).isoformat() for offset in range(3)]
     errors: list[str] = []
     values: dict[str, object] = {}
@@ -361,26 +376,63 @@ def build_sync_batch(
     if training_readiness is not None:
         values["training_readiness"] = training_readiness[1]
 
-    def load_running() -> tuple[RunningValue, list[Run]]:
-        activities = client.get_activities_by_date(week_start, today, "running")
-        return parse_running_week(activities, week_start, today), parse_runs(activities)
-
-    loaded_running = safe_metric("running", errors, load_running)
+    first_run_day = runs_since or week_start_dt
+    loaded_running = safe_metric(
+        "running",
+        errors,
+        lambda: client.get_activities_by_date(first_run_day.isoformat(), today, "running"),
+    )
     runs: list[Run] = []
+    running_weeks: list[DailySnapshot] = []
     if loaded_running is not None:
-        running_value, runs = loaded_running
-        values["running"] = running_value
+        runs = parse_runs(loaded_running)
+        *running_weeks, this_week = _running_weeks(loaded_running, first_run_day, active_now.date())
+        values["running"] = this_week.values["running"]
 
     snapshots = [DailySnapshot(on=active_now.date(), values=values)] if values else []
     snapshots.extend(final_snapshots)
+    snapshots.extend(running_weeks)
     batch = SyncBatch(
         snapshots=snapshots,
         readings=list(_readings()),
         runs=runs,
         token=token,
         final_days=finalized,
+        runs_between=(first_run_day, active_now.date()) if loaded_running is not None else None,
     )
     return PullOutcome(batch=batch, errors=tuple(errors))
+
+
+def _runs_since(last_running_day: date | None, today: date) -> date:
+    oldest = _monday(today - timedelta(days=RUN_HISTORY_DAYS - 1))
+    if last_running_day is None:
+        return _monday(today)
+    return max(oldest, _monday(min(last_running_day, today)))
+
+
+def _running_weeks(activities: Any, since: date, today: date) -> list[DailySnapshot]:
+    by_week: dict[date, list[Any]] = {}
+    for activity in activities if isinstance(activities, list) else []:
+        on = _activity_day(activity)
+        if on is not None and since <= on <= today:
+            by_week.setdefault(_monday(on), []).append(activity)
+    weeks: list[DailySnapshot] = []
+    week = _monday(since)
+    while week <= today:
+        last = min(week + timedelta(days=6), today)
+        value = parse_running_week(by_week.get(week, []), week.isoformat(), last.isoformat())
+        weeks.append(DailySnapshot(on=last, values={"running": value}))
+        week += timedelta(days=7)
+    return weeks
+
+
+def _activity_day(activity: Any) -> date | None:
+    started = activity.get("startTimeLocal") if isinstance(activity, Mapping) else None
+    return _date_from_iso(started[:10]) if isinstance(started, str) else None
+
+
+def _monday(on: date) -> date:
+    return on - timedelta(days=on.weekday())
 
 
 def _can_be_final(day: date, today: date) -> bool:

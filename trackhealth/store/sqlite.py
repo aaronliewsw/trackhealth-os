@@ -79,6 +79,15 @@ class SqliteStore:
                             else None,
                         ),
                     )
+                if batch.runs_between is not None:
+                    first, last = batch.runs_between
+                    self._connection.execute(
+                        "DELETE FROM runs WHERE started_at >= ? AND started_at < ?",
+                        (
+                            datetime.combine(first, time.min).isoformat(),
+                            datetime.combine(last + timedelta(days=1), time.min).isoformat(),
+                        ),
+                    )
                 for run in batch.runs:
                     self._connection.execute(
                         """
@@ -283,6 +292,13 @@ class SqliteStore:
                 (start_at, end_at),
             ).fetchall()
         return [_run_from_row(row) for row in rows]
+
+    def latest_day(self, metric: str) -> date | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT MAX(date) AS latest FROM snapshots WHERE metric = ?", (metric,)
+            ).fetchone()
+        return date.fromisoformat(row["latest"]) if row["latest"] else None
 
     def final_days(self, start: date, end: date) -> set[date]:
         with self._lock:

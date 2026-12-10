@@ -243,14 +243,9 @@ def _fetch_connectapi_dict(
 ) -> dict[str, Any]:
     for attempt in range(3):
         try:
-            data = _connectapi(client, path)
+            data = _connectapi_once(client, path)
         except Exception as exc:
-            if (
-                _client_retries_requests(client)
-                or _error_mentions_429(exc)
-                or _error_mentions_auth_expiry(exc)
-                or attempt == 2
-            ):
+            if _error_mentions_429(exc) or _error_mentions_auth_expiry(exc) or attempt == 2:
                 raise
             time.sleep(1)
             continue
@@ -264,9 +259,15 @@ def _fetch_connectapi_dict(
     raise GarminProfileUnavailable(f"Garmin {label} endpoint returned invalid data.")
 
 
-def _client_retries_requests(client: Any) -> bool:
-    retries = getattr(client, "retry_attempts", 0)
-    return isinstance(retries, int) and not isinstance(retries, bool) and retries > 0
+def _connectapi_once(client: Any, path: str) -> Any:
+    if not hasattr(client, "retry_attempts"):
+        return _connectapi(client, path)
+    library_retries = client.retry_attempts
+    client.retry_attempts = 0
+    try:
+        return _connectapi(client, path)
+    finally:
+        client.retry_attempts = library_retries
 
 
 def _connectapi(client: Any, path: str) -> Any:

@@ -52,7 +52,8 @@ Response:
   "points": [
     {
       "at": "2026-06-01",
-      "value": 249350.0
+      "value": 249350.0,
+      "complete": true
     }
   ]
 }
@@ -60,6 +61,17 @@ Response:
 
 The backend resolves `range` to Store `Bucket` and aggregation through the
 Metric registry. Points are returned ascending by date.
+
+Each range is a count of whole calendar buckets that ends with the bucket
+holding the window end: `1d` is 1 day, `7d` is 7 days, `4w` is 4 weeks that
+start on Monday, and `1y` is 12 months. The window end is the latest Daily
+Snapshot date, or today in `TH_TZ` when the Instance has no snapshot. `at` is
+the first day of the bucket. No bucket is cut at the start of the window.
+
+`complete` is true when the whole period of the bucket is over and inside the
+window. It is false for the bucket that holds today in `TH_TZ`, and for a
+bucket whose period runs past the window end, so a `sum` value such as steps
+for that bucket is a total so far. See ADR 0013.
 
 ## GET /api/metrics/{metric}/readings
 
@@ -120,7 +132,7 @@ Response:
 }
 ```
 
-The window ends on the latest Daily Snapshot date, or today in `TH_TZ` when the Instance has no snapshot. `1d`, `7d`, `4w`, and `1y` cover 1, 7, 28, and 365 calendar days, including that end date. Each stored run whose local start date falls in the window is returned, newest first. `started_at` is local wall time with no timezone. `avg_pace_min_per_km`, `avg_hr`, `max_hr`, `elevation_gain_m`, and `avg_cadence` are null when absent. An empty window returns an empty `runs` array.
+The window ends on the latest Daily Snapshot date, or today in `TH_TZ` when the Instance has no snapshot. The range covers the same whole calendar buckets as the series route: 1 day, 7 days, 4 Monday weeks, or 12 months, with the last one holding the end date. Each stored run whose local start date falls in the window is returned, newest first. `started_at` is local wall time with no timezone. `avg_pace_min_per_km`, `avg_hr`, `max_hr`, `elevation_gain_m`, and `avg_cadence` are null when absent. An empty window returns an empty `runs` array.
 
 ## GET /api/metrics
 

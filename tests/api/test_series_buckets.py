@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -79,8 +80,11 @@ def test_7d_and_1d_steps_are_whole_past_days(tmp_path: Path) -> None:
     assert day == [(WEDNESDAY.isoformat(), 1000.0, True)]
 
 
-def test_today_so_far_is_marked_incomplete(tmp_path: Path) -> None:
-    today = datetime.now(UTC).date()
+def test_today_so_far_is_marked_incomplete(
+    tmp_path: Path, freeze_api_clock: Callable[[datetime], None]
+) -> None:
+    freeze_api_clock(datetime(2026, 12, 10, 15, 0, tzinfo=UTC))
+    today = date(2026, 12, 10)
     with _client_with_daily_steps(tmp_path, today, 2) as client:
         day = _bars(client, "1d")
         week = _bars(client, "7d")

@@ -108,7 +108,16 @@ class FakeStore:
         ]
 
     def _run_distance_series(self, start: date, end: date, bucket: Bucket) -> list[SeriesPoint]:
-        km_by_bucket = {bucket.start_of(on): 0.0 for on in self.snapshots if start <= on <= end}
+        km_by_bucket: dict[date, float] = {}
+        for on, snapshot in self.snapshots.items():
+            running = snapshot.values.get("running")
+            if not isinstance(running, RunningValue):
+                continue
+            first = date.fromisoformat(running.week_start) if running.week_start else on
+            day = max(first, start)
+            while day <= min(on, end):
+                km_by_bucket[bucket.start_of(day)] = 0.0
+                day += timedelta(days=1)
         for run in self.runs(start, end):
             at = bucket.start_of(run.started_at.date())
             km_by_bucket[at] = km_by_bucket.get(at, 0.0) + run.distance_km

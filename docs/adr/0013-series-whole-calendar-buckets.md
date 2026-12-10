@@ -35,4 +35,5 @@ Only the bar for the current period can be incomplete, and the API says so.
 
 - `4w` covers 22 to 28 days and `1y` covers 335 to 366 days, depending on the weekday or day of month.
 - The web app must label a point with `complete: false` (for example "so far") to meet the rule that every bar covers a whole period or says it does not.
+- `complete` describes the calendar period only. A day value that a sync stored before the day ended stays partial until a later sync rewrites it, and today the sync rewrites only yesterday. `complete` does not detect that case.
 - If the owner later prefers per-day averages for long ranges, option C builds on this window with no other change to the bucket edges.

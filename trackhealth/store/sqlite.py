@@ -166,6 +166,8 @@ class SqliteStore:
     ) -> list[SeriesPoint]:
         with self._lock:
             active_agg = resolve_metric_agg(metric, agg)
+            if get_metric(metric).trend_source == "runs":
+                return self._run_distance_series(start, end, bucket)
             rows = self._connection.execute(
                 """
                 SELECT date, value_json
@@ -189,6 +191,27 @@ class SqliteStore:
                 SeriesPoint(at=at, value=sum(values) if active_agg == "sum" else values[-1])
                 for at, values in sorted(grouped.items())
             ]
+
+    def _run_distance_series(self, start: date, end: date, bucket: Bucket) -> list[SeriesPoint]:
+        synced_days = self._connection.execute(
+            "SELECT DISTINCT date FROM snapshots WHERE date >= ? AND date <= ?",
+            (start.isoformat(), end.isoformat()),
+        ).fetchall()
+        runs = self._connection.execute(
+            "SELECT started_at, distance_km FROM runs WHERE started_at >= ? AND started_at < ?",
+            (
+                datetime.combine(start, time.min).isoformat(),
+                datetime.combine(end + timedelta(days=1), time.min).isoformat(),
+            ),
+        ).fetchall()
+
+        km_by_bucket = {
+            bucket.start_of(date.fromisoformat(row["date"])): 0.0 for row in synced_days
+        }
+        for row in runs:
+            at = bucket.start_of(datetime.fromisoformat(row["started_at"]).date())
+            km_by_bucket[at] = km_by_bucket.get(at, 0.0) + row["distance_km"]
+        return [SeriesPoint(at=at, value=round(km, 3)) for at, km in sorted(km_by_bucket.items())]
 
     def readings(self, metric: str, on: date) -> list[Reading]:
         with self._lock:

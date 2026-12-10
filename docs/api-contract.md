@@ -75,6 +75,11 @@ for that bucket is a total so far. `complete` describes the calendar period
 only. It does not say that every stored day in the bucket holds the final
 value for that day. See ADR 0013.
 
+`running` points are the distance of the stored runs (`GET /api/runs`) that
+started in each bucket, so the points of a range add up to the runs of the
+same range. A bucket with synced days and no runs is `0`. The `running` card
+value in `GET /api/state` stays the week-to-date km. See ADR 0014.
+
 ## GET /api/metrics/{metric}/readings
 
 Query params:

@@ -21,7 +21,7 @@ from trackhealth.metrics.registry import (
     TrainingReadinessValue,
     Vo2MaxValue,
 )
-from trackhealth.store.interface import DailySnapshot, Run, SeriesPoint, SyncBatch
+from trackhealth.store.interface import Bucket, DailySnapshot, Run, SeriesPoint, SyncBatch
 from trackhealth.store.sqlite import SqliteStore
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "garmin"
@@ -153,7 +153,10 @@ def test_pull_writes_recorded_day_to_store_and_reads_latest_snapshot_and_series(
         SeriesPoint(at=date(2026, 6, 30), value=18.0),
     ]
     assert store.series("running", date(2026, 6, 30), date(2026, 6, 30)) == [
-        SeriesPoint(at=date(2026, 6, 30), value=28.6)
+        SeriesPoint(at=date(2026, 6, 30), value=18.6)
+    ]
+    assert store.series("running", date(2026, 6, 29), date(2026, 6, 30), bucket=Bucket.WEEK) == [
+        SeriesPoint(at=date(2026, 6, 29), value=28.6)
     ]
     assert store.readings("hrv", date(2026, 6, 30)) == []
     assert store.runs(date(2026, 6, 29), date(2026, 6, 30)) == [

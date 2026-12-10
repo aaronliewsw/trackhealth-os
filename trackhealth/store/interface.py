@@ -72,6 +72,7 @@ class SyncBatch:
     runs: list[Run] = field(default_factory=list)
     token: str | None = field(default=None, repr=False)
     final_days: list[date] = field(default_factory=list)
+    runs_between: tuple[date, date] | None = None
 
 
 class Store(Protocol):
@@ -97,6 +98,8 @@ class Store(Protocol):
 
     def runs(self, start: date, end: date) -> list[Run]:
         """Runs whose local start date is in [start, end], newest started_at first."""
+
+    def latest_day(self, metric: str) -> date | None: ...
 
     def final_days(self, start: date, end: date) -> set[date]:
         """Return the days in [start, end] whose stored values are Garmin's final values."""

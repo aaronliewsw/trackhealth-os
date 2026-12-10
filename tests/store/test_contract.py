@@ -64,6 +64,13 @@ class FakeStore:
             else:
                 reading_positions[key] = len(metric_readings)
                 metric_readings.append(reading)
+        if batch.runs_between is not None:
+            first, last = batch.runs_between
+            stored_runs = {
+                key: run
+                for key, run in stored_runs.items()
+                if not first <= run.started_at.date() <= last
+            }
         for run in batch.runs:
             stored_runs[run.activity_id] = run
         if batch.token is not None:

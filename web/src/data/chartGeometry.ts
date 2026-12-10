@@ -1,5 +1,6 @@
 export interface PlotValue {
   value: number | null;
+  complete?: boolean;
 }
 
 export function lineSegments(
@@ -31,4 +32,10 @@ export function lineSegments(
 
 export function isIsolated(points: readonly PlotValue[], index: number): boolean {
   return (points[index - 1]?.value ?? null) === null && (points[index + 1]?.value ?? null) === null;
+}
+
+export function soFarLabelIndexes(points: readonly PlotValue[], highlightIndex: number | null): number[] {
+  return points.flatMap((point, index) =>
+    point.complete === false && point.value !== null && index !== highlightIndex ? [index] : [],
+  );
 }

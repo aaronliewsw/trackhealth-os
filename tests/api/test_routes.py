@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -489,3 +489,56 @@ def _metric_values() -> dict[str, object]:
             week_end="2026-07-05",
         ),
     }
+
+
+
+KUALA_LUMPUR = "Asia/Kuala_Lumpur"
+KL_0130_ON_DEC_10 = datetime(2026, 12, 9, 17, 30, tzinfo=UTC)
+
+
+def _empty_app_in_zone(tmp_path: Path, tz: str, store: SqliteStore) -> Any:
+    return create_app(
+        settings=Settings(data_dir=tmp_path, tz=tz, web_dist=tmp_path / "missing-web"),
+        store=store,
+        engine=cast(Any, ExpiredEngine()),
+        enable_scheduler=False,
+    )
+
+
+def test_state_date_before_first_sync_is_today_in_th_tz(
+    tmp_path: Path, freeze_api_clock: Callable[[datetime], None]
+) -> None:
+    freeze_api_clock(KL_0130_ON_DEC_10)
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    app = _empty_app_in_zone(tmp_path, KUALA_LUMPUR, store)
+
+    with TestClient(app) as client:
+        response = client.get("/api/state")
+
+    assert response.status_code == 200
+    assert response.json()["date"] == "2026-12-10"
+
+
+def test_runs_before_first_sync_include_a_run_from_today_in_th_tz(
+    tmp_path: Path, freeze_api_clock: Callable[[datetime], None]
+) -> None:
+    freeze_api_clock(KL_0130_ON_DEC_10)
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    run_today = Run(
+        activity_id="300",
+        started_at=datetime(2026, 12, 10, 0, 45),
+        distance_km=5.0,
+        duration_s=1800,
+        avg_pace_min_per_km=6.0,
+        avg_hr=140,
+        max_hr=160,
+        activity_type="running",
+    )
+    store.write(SyncBatch(snapshots=[], runs=[run_today]))
+    app = _empty_app_in_zone(tmp_path, KUALA_LUMPUR, store)
+
+    with TestClient(app) as client:
+        response = client.get("/api/runs?range=1d")
+
+    assert response.status_code == 200
+    assert [run["activity_id"] for run in response.json()["runs"]] == ["300"]

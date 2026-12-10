@@ -55,6 +55,7 @@ export function buildRangeView({ range, endDay, data, agg, format, unit }: Range
   const slots = data.kind === "runs" ? runSlots(range, endDay, data.runs) : seriesSlots(range, endDay, data.points);
   const values = presentValues(slots);
   const caption = spanCaption(slots);
+  const soFar = slots.some((slot) => !slot.complete && slot.value !== null) ? " so far" : "";
 
   if (data.kind === "runs") {
     const runs = data.runs.length;
@@ -63,7 +64,7 @@ export function buildRangeView({ range, endDay, data, agg, format, unit }: Range
     return {
       range,
       slots,
-      summaryLabel: range === "1d" ? formatWeekday(endDay) : "Total",
+      summaryLabel: `${range === "1d" ? formatWeekday(endDay) : "Total"}${soFar}`,
       summaryValue: withUnit(formatNumber(sumOf(values), format), unit),
       caption: runs > 0 ? `${runCount(runs)}${range === "1d" ? "" : `, ${caption}`}` : range === "1d" ? "" : caption,
       emptyMessage: runs > 0 ? null : noRuns,
@@ -76,7 +77,7 @@ export function buildRangeView({ range, endDay, data, agg, format, unit }: Range
     return {
       range,
       slots,
-      summaryLabel: formatWeekday(endDay),
+      summaryLabel: `${formatWeekday(endDay)}${agg === "sum" ? soFar : ""}`,
       summaryValue: value === null ? null : withUnit(formatNumber(value, format), unit),
       caption: "",
       emptyMessage: value === null ? `Nothing recorded for ${formatWeekday(endDay)} yet.` : null,
@@ -90,7 +91,7 @@ export function buildRangeView({ range, endDay, data, agg, format, unit }: Range
   return {
     range,
     slots,
-    summaryLabel: agg === "sum" ? "Total" : "Low to high",
+    summaryLabel: agg === "sum" ? `Total${soFar}` : "Low to high",
     summaryValue: agg === "sum" ? withUnit(formatNumber(sumOf(values), format), unit) : lowHigh(values, format, unit),
     caption,
     emptyMessage: null,

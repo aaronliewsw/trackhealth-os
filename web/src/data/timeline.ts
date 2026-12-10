@@ -117,23 +117,10 @@ export function seriesSlots(range: RangeKey, endDay: string, points: readonly Da
   return slotsFromValues(range, endDay, values, incomplete);
 }
 
-function bucketEnd(start: string, unit: BucketUnit): string {
-  if (unit === "day") {
-    return start;
-  }
-
-  if (unit === "week") {
-    return addDays(start, 6);
-  }
-
-  return addDays(addMonths(start, 1), -1);
-}
-
 export function runSlots(range: RangeKey, endDay: string, runs: readonly RunLike[]): Slot[] {
   const unit = bucketUnit(range);
   const totals = new Map<string, number>();
-  const current = bucketStart(endDay, unit);
-  const incomplete = new Set(bucketEnd(current, unit) === endDay ? [] : [current]);
+  const incomplete = new Set([bucketStart(endDay, unit)]);
 
   for (const run of runs) {
     const start = bucketStart(run.started_at, unit);

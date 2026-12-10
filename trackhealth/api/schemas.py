@@ -67,6 +67,7 @@ class StateResponse(ContractModel):
 class SeriesPointResponse(ContractModel):
     at: date
     value: float
+    complete: bool
 
 
 class SeriesResponse(ContractModel):

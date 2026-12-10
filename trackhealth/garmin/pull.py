@@ -72,6 +72,7 @@ class PullOutcome:
 class BackfillOutcome:
     days_written: int
     errors: tuple[str, ...]
+    runs_written: int = 0
 
 
 def pull(
@@ -101,6 +102,7 @@ def backfill(
     backfill_dates = [active_today - timedelta(days=offset) for offset in range(max(0, days))]
     errors: list[str] = []
     written_dates: set[date] = set()
+    runs_written = 0
     stats_for = _stats_reader(client)
 
     def write_snapshot(on: date, values: dict[str, object]) -> None:
@@ -111,7 +113,9 @@ def backfill(
 
     def stop_for_cooldown(exc: GarminRateLimitCooldown) -> BackfillOutcome:
         errors.append(f"rate_limited: {short_error(exc)}")
-        return BackfillOutcome(days_written=len(written_dates), errors=tuple(errors))
+        return BackfillOutcome(
+            days_written=len(written_dates), errors=tuple(errors), runs_written=runs_written
+        )
 
     for on in backfill_dates:
         cdate = on.isoformat()
@@ -203,6 +207,7 @@ def backfill(
             parsed_runs = parse_runs(activities)
             if parsed_runs:
                 store.write(SyncBatch(snapshots=[], runs=parsed_runs))
+                runs_written = len(parsed_runs)
 
         vo2 = safe_metric("vo2_max", errors, lambda: latest_vo2max_with_date(client))
         if vo2 is not None:
@@ -213,7 +218,9 @@ def backfill(
     except GarminRateLimitCooldown as exc:
         return stop_for_cooldown(exc)
 
-    return BackfillOutcome(days_written=len(written_dates), errors=tuple(errors))
+    return BackfillOutcome(
+        days_written=len(written_dates), errors=tuple(errors), runs_written=runs_written
+    )
 
 
 def build_sync_batch(

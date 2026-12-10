@@ -675,7 +675,7 @@ def test_backfill_surfaces_expired_session() -> None:
     assert outcome.errors == [
         "Garmin session expired. Reconnect your Garmin account to resume syncing."
     ]
-    assert engine.status()["state"] == "idle"
+    assert engine.status()["state"] == "error"
     assert engine.connection_state() == "expired"
 
 
@@ -758,7 +758,7 @@ def test_successful_backfill_clears_expired_session_state() -> None:
 
     engine.backfill()
     assert engine.connection_state() == "expired"
-    assert engine.status()["state"] == "idle"
+    assert engine.status()["state"] == "error"
 
     session_expired = False
     outcome = engine.backfill()

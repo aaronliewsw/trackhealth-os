@@ -250,7 +250,7 @@ function RunList({ runs }: { runs: readonly Run[] }) {
 }
 
 function FactGrid({ metric, spec }: { metric: StateMetric; spec: MetricDisplaySpec }) {
-  const facts = metricFacts(spec.key, metric.value);
+  const facts = metricFacts(spec.key, metric.value).filter((item) => item.inDetail);
 
   if (facts.length === 0) {
     return null;

@@ -32,16 +32,17 @@ describe("metricFacts", () => {
     });
 
     expect(facts).toEqual([
-      { label: "Asleep", value: "5h 04m", card: "labelled" },
-      { label: "Window", value: "00:35 to 06:51", card: "value" },
-      { label: "In bed before midnight", value: "No", card: "hidden" },
+      { label: "Asleep", value: "5h 04m", card: "labelled", inDetail: true },
+      { label: "Window", value: "00:35 to 06:51", card: "value", inDetail: true },
+      { label: "In bed before midnight", value: "No", card: "hidden", inDetail: true },
     ]);
   });
 
   it("counts one run as '1 run' and dates the week in words", () => {
     const facts = metricFacts("running", { km: 2.9, runs: 1, week_start: "2026-12-07", week_end: "2026-12-10" });
 
-    expect(facts.map(cardLine)).toEqual(["1 run", "Mon, Dec 7 to Thu, Dec 10"]);
+    expect(facts.filter((item) => item.card !== "hidden").map(cardLine)).toEqual(["1 run", "Since Mon, Dec 7"]);
+    expect(facts.filter((item) => item.inDetail).map((item) => item.value)).toEqual(["1 run", "Mon, Dec 7 to Thu, Dec 10"]);
   });
 
   it("does not repeat the headline value as a detail", () => {

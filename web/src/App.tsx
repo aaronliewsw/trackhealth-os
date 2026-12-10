@@ -19,7 +19,7 @@ import {
   type ConnectPayload,
 } from "./data/api";
 import { metricDisplaySpecs, type MetricDisplaySpec } from "./data/metricRegistry";
-import { formatNumber, toTitleCase, type NumberFormat } from "./data/format";
+import { formatLongDay, formatNumber, toTitleCase, type NumberFormat } from "./data/format";
 import { cardLine, emptyValueText, metricFacts } from "./data/metricFacts";
 import { QualitativeBadge } from "./components/QualitativeBadge";
 import type { MetricKey, StateMetric, StateResponse } from "./types";
@@ -57,46 +57,49 @@ function formatPrimitive(value: unknown, format?: NumberFormat): string | null {
 
 function formatElapsed(fromIso: string | null, nowMs: number): string {
   if (!fromIso) {
-    return "sync pending";
+    return "";
   }
 
   const fromMs = new Date(fromIso).getTime();
 
   if (Number.isNaN(fromMs)) {
-    return "sync time unavailable";
+    return "unknown";
   }
 
   const elapsedSeconds = Math.max(0, Math.floor((nowMs - fromMs) / 1000));
 
   if (elapsedSeconds < 60) {
-    return `synced ${elapsedSeconds}s ago`;
+    return `${elapsedSeconds}s ago`;
   }
 
   const elapsedMinutes = Math.floor(elapsedSeconds / 60);
 
   if (elapsedMinutes < 60) {
-    return `synced ${elapsedMinutes}m ago`;
+    return `${elapsedMinutes}m ago`;
   }
 
   const hours = Math.floor(elapsedMinutes / 60);
   const minutes = elapsedMinutes % 60;
 
   if (hours < 24) {
-    return minutes > 0 ? `synced ${hours}h ${minutes}m ago` : `synced ${hours}h ago`;
+    return minutes > 0 ? `${hours}h ${minutes}m ago` : `${hours}h ago`;
   }
 
   const days = Math.floor(hours / 24);
   const remainderHours = hours % 24;
 
-  return remainderHours > 0 ? `synced ${days}d ${remainderHours}h ago` : `synced ${days}d ago`;
+  return remainderHours > 0 ? `${days}d ${remainderHours}h ago` : `${days}d ago`;
 }
 
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(`${value}T00:00:00`));
+const clockFormatter = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+function formatClock(iso: string | null): string | null {
+  if (!iso) {
+    return null;
+  }
+
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? null : clockFormatter.format(date);
 }
 
 function describeApiError(unknownError: unknown, fallback: string): string {
@@ -562,9 +565,7 @@ export function App() {
         <div className="dashboard-header__copy">
           <p className="eyebrow">TrackHealth OS</p>
           <h1>Daily Readiness Panel</h1>
-          <p className="dashboard-header__meta">
-            {formatDate(state.date)} / {formatElapsed(state.freshness.last_success_at, now)}
-          </p>
+          <p className="dashboard-header__meta">{formatLongDay(state.date)}</p>
         </div>
 
         <div className="sync-cluster">
@@ -574,19 +575,13 @@ export function App() {
               <strong>{toTitleCase(state.connection.state)}</strong>
             </div>
             <div>
-              <span>metrics</span>
-              <strong>{cards.length}</strong>
+              <span>last sync</span>
+              <strong>{formatClock(state.freshness.last_success_at) ?? "Not yet"}</strong>
+              {state.freshness.last_success_at ? <small>{formatElapsed(state.freshness.last_success_at, now)}</small> : null}
             </div>
             <div>
               <span>next sync</span>
-              <strong>
-                {state.freshness.next_scheduled_at
-                  ? new Intl.DateTimeFormat("en-US", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    }).format(new Date(state.freshness.next_scheduled_at))
-                  : "not set"}
-              </strong>
+              <strong>{formatClock(state.freshness.next_scheduled_at) ?? "Not set"}</strong>
             </div>
             <div className="sync-rail__actions">
               <button
@@ -619,15 +614,7 @@ export function App() {
         />
       ) : null}
 
-      <section className="metrics-section" aria-labelledby="metrics-title">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Current Snapshot</p>
-            <h2 id="metrics-title">Health Metrics</h2>
-          </div>
-          <p className="section-heading__date">{state.date}</p>
-        </div>
-
+      <section className="metrics-section" aria-label="Health metrics">
         <div className="metrics-grid">
           {cards.map(({ metric, spec }) => (
             <MetricCard key={spec.key} metric={metric} onOpen={() => setOpenMetricKey(spec.key)} spec={spec} />

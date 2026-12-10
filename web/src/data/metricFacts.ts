@@ -7,6 +7,7 @@ export interface MetricFact {
   label: string;
   value: string;
   card: CardStyle;
+  inDetail: boolean;
 }
 
 type FactsFor = { [K in MetricKey]: (value: MetricValueMap[K]) => MetricFact[] };
@@ -30,8 +31,8 @@ export function readableText(value: string | null): string | null {
   return text === "" || MACHINE_CODE.test(text) ? null : text;
 }
 
-function fact(label: string, value: string | null, card: CardStyle = "hidden"): MetricFact[] {
-  return value === null ? [] : [{ label, value, card }];
+function fact(label: string, value: string | null, card: CardStyle = "hidden", inDetail = true): MetricFact[] {
+  return value === null ? [] : [{ label, value, card, inDetail }];
 }
 
 export function cardLine(item: MetricFact): string {
@@ -84,8 +85,8 @@ const METRIC_FACTS: FactsFor = {
     ...fact(
       "Week",
       value.week_start && value.week_end ? `${formatWeekday(value.week_start)} to ${formatWeekday(value.week_end)}` : null,
-      "value",
     ),
+    ...fact("Since", value.week_start ? formatWeekday(value.week_start) : null, "labelled", false),
   ],
 };
 

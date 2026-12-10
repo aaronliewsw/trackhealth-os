@@ -55,17 +55,7 @@ function formatPrimitive(value: unknown, format?: NumberFormat): string | null {
   return String(value);
 }
 
-function formatElapsed(fromIso: string | null, nowMs: number): string {
-  if (!fromIso) {
-    return "";
-  }
-
-  const fromMs = new Date(fromIso).getTime();
-
-  if (Number.isNaN(fromMs)) {
-    return "unknown";
-  }
-
+function formatElapsed(fromMs: number, nowMs: number): string {
   const elapsedSeconds = Math.max(0, Math.floor((nowMs - fromMs) / 1000));
 
   if (elapsedSeconds < 60) {
@@ -93,13 +83,14 @@ function formatElapsed(fromIso: string | null, nowMs: number): string {
 
 const clockFormatter = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-function formatClock(iso: string | null): string | null {
-  if (!iso) {
-    return null;
-  }
+function parseInstant(iso: string | null): Date | null {
+  const date = iso ? new Date(iso) : null;
+  return date && !Number.isNaN(date.getTime()) ? date : null;
+}
 
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : clockFormatter.format(date);
+function formatClock(iso: string | null): string | null {
+  const date = parseInstant(iso);
+  return date ? clockFormatter.format(date) : null;
 }
 
 function describeApiError(unknownError: unknown, fallback: string): string {
@@ -559,6 +550,8 @@ export function App() {
     );
   }
 
+  const lastSync = parseInstant(state.freshness.last_success_at);
+
   return (
     <main className="app-shell">
       <header className="dashboard-header">
@@ -576,8 +569,8 @@ export function App() {
             </div>
             <div>
               <span>last sync</span>
-              <strong>{formatClock(state.freshness.last_success_at) ?? "Not yet"}</strong>
-              {state.freshness.last_success_at ? <small>{formatElapsed(state.freshness.last_success_at, now)}</small> : null}
+              <strong>{lastSync ? clockFormatter.format(lastSync) : "Not yet"}</strong>
+              {lastSync ? <small>{formatElapsed(lastSync.getTime(), now)}</small> : null}
             </div>
             <div>
               <span>next sync</span>
@@ -614,7 +607,10 @@ export function App() {
         />
       ) : null}
 
-      <section className="metrics-section" aria-label="Health metrics">
+      <section className="metrics-section" aria-labelledby="metrics-title">
+        <h2 className="visually-hidden" id="metrics-title">
+          Health metrics
+        </h2>
         <div className="metrics-grid">
           {cards.map(({ metric, spec }) => (
             <MetricCard key={spec.key} metric={metric} onOpen={() => setOpenMetricKey(spec.key)} spec={spec} />

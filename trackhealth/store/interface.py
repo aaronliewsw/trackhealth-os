@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from calendar import monthrange
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import NewType, Protocol
 
@@ -48,6 +49,20 @@ class Bucket(StrEnum):
     DAY = "day"
     WEEK = "week"
     MONTH = "month"
+
+    def start_of(self, on: date) -> date:
+        if self is Bucket.WEEK:
+            return on - timedelta(days=on.weekday())
+        if self is Bucket.MONTH:
+            return on.replace(day=1)
+        return on
+
+    def end_of(self, on: date) -> date:
+        if self is Bucket.WEEK:
+            return self.start_of(on) + timedelta(days=6)
+        if self is Bucket.MONTH:
+            return on.replace(day=monthrange(on.year, on.month)[1])
+        return on
 
 
 @dataclass(frozen=True)

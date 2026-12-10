@@ -40,8 +40,8 @@ RangeKey = Literal["1d", "7d", "4w", "1y"]
 _RANGES: dict[RangeKey, tuple[int, Bucket]] = {
     "1d": (1, Bucket.DAY),
     "7d": (7, Bucket.DAY),
-    "4w": (28, Bucket.WEEK),
-    "1y": (365, Bucket.MONTH),
+    "4w": (4, Bucket.WEEK),
+    "1y": (12, Bucket.MONTH),
 }
 
 
@@ -120,14 +120,21 @@ def get_series(
 ) -> SeriesResponse:
     store = _store(request)
     spec = _metric_or_404(metric)
-    days, bucket = _RANGES[range_key]
+    bucket = _RANGES[range_key][1]
     end = _series_end(request)
-    start = end - timedelta(days=days - 1)
-    points = store.series(spec.key, start, end, bucket=bucket, agg=spec.agg)
+    points = store.series(spec.key, _window_start(range_key, end), end, bucket=bucket, agg=spec.agg)
+    last_complete_day = min(end, _today(request) - timedelta(days=1))
     return SeriesResponse(
         metric=spec.key,
         range=range_key,
-        points=[SeriesPointResponse(at=point.at, value=point.value) for point in points],
+        points=[
+            SeriesPointResponse(
+                at=point.at,
+                value=point.value,
+                complete=bucket.end_of(point.at) <= last_complete_day,
+            )
+            for point in points
+        ],
     )
 
 
@@ -153,10 +160,8 @@ def get_runs(
     range_key: Annotated[RangeKey, Query(alias="range")],
 ) -> RunsResponse:
     store = _store(request)
-    days = _RANGES[range_key][0]
     end = _series_end(request)
-    start = end - timedelta(days=days - 1)
-    return RunsResponse(range=range_key, runs=store.runs(start, end))
+    return RunsResponse(range=range_key, runs=store.runs(_window_start(range_key, end), end))
 
 
 @router.post("/sync", response_model=SyncStatusResponse)
@@ -240,6 +245,14 @@ def _series_end(request: Request) -> date:
     if snapshot is not None:
         return snapshot.on
     return _today(request)
+
+
+def _window_start(range_key: RangeKey, end: date) -> date:
+    count, bucket = _RANGES[range_key]
+    start = bucket.start_of(end)
+    for _ in range(count - 1):
+        start = bucket.start_of(start - timedelta(days=1))
+    return start
 
 
 def _today(request: Request) -> date:

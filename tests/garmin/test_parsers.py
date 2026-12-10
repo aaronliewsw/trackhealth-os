@@ -9,7 +9,6 @@ from trackhealth.garmin.parsers import (
     parse_fitness_age,
     parse_hrv,
     parse_resting_hr,
-    parse_running_week,
     parse_runs,
     parse_sleep,
     parse_steps,
@@ -22,7 +21,6 @@ from trackhealth.metrics.registry import (
     FitnessAgeValue,
     HrvValue,
     RestingHrValue,
-    RunningValue,
     SleepValue,
     StepsValue,
     StressValue,
@@ -90,11 +88,6 @@ def test_each_parser_maps_recorded_responses_to_typed_metric_values() -> None:
             feedback="Good Day For Steady Aerobic Work",
         )
     )
-    assert parse_running_week(
-        load_fixture("activities_week.json"),
-        "2026-06-29",
-        "2026-06-30",
-    ) == RunningValue(km=28.6, runs=2, week_start="2026-06-29", week_end="2026-06-30")
 
 
 def test_parse_runs_keeps_complete_running_activities_and_derives_pace() -> None:

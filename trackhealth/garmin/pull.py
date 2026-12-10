@@ -17,7 +17,6 @@ from trackhealth.garmin.parsers import (
     parse_fitness_age,
     parse_hrv,
     parse_resting_hr,
-    parse_running_week,
     parse_runs,
     parse_sleep,
     parse_steps,
@@ -25,7 +24,7 @@ from trackhealth.garmin.parsers import (
     parse_training_readiness,
     parse_vo2max,
 )
-from trackhealth.metrics.registry import StepsValue, StressValue, Vo2MaxValue
+from trackhealth.metrics.registry import RunningValue, StepsValue, StressValue, Vo2MaxValue
 from trackhealth.store.interface import DailySnapshot, Reading, Run, Store, SyncBatch
 
 T = TypeVar("T")
@@ -151,10 +150,10 @@ def backfill(
     except GarminRateLimitCooldown as exc:
         return stop_for_cooldown(exc)
     if activities is not None:
-        parsed_runs = parse_runs(activities)
+        parsed_runs = _unique_runs(activities)
         store.write(
             SyncBatch(
-                snapshots=_running_weeks(activities, runs_since, active_today),
+                snapshots=_running_weeks(parsed_runs, runs_since, active_today),
                 runs=parsed_runs,
                 runs_between=(runs_since, active_today),
             )
@@ -385,8 +384,8 @@ def build_sync_batch(
     runs: list[Run] = []
     running_weeks: list[DailySnapshot] = []
     if loaded_running is not None:
-        runs = parse_runs(loaded_running)
-        *running_weeks, this_week = _running_weeks(loaded_running, first_run_day, active_now.date())
+        runs = _unique_runs(loaded_running)
+        *running_weeks, this_week = _running_weeks(runs, first_run_day, active_now.date())
         values["running"] = this_week.values["running"]
 
     snapshots = [DailySnapshot(on=active_now.date(), values=values)] if values else []
@@ -410,25 +409,30 @@ def _runs_since(last_running_day: date | None, today: date) -> date:
     return max(oldest, _monday(min(last_running_day, today)))
 
 
-def _running_weeks(activities: Any, since: date, today: date) -> list[DailySnapshot]:
-    by_week: dict[date, list[Any]] = {}
-    for activity in activities if isinstance(activities, list) else []:
-        on = _activity_day(activity)
-        if on is not None and since <= on <= today:
-            by_week.setdefault(_monday(on), []).append(activity)
+def _unique_runs(activities: Any) -> list[Run]:
+    return list({run.activity_id: run for run in parse_runs(activities)}.values())
+
+
+def _running_weeks(runs: list[Run], since: date, today: date) -> list[DailySnapshot]:
+    by_week: dict[date, list[Run]] = {}
+    for run in runs:
+        on = run.started_at.date()
+        if since <= on <= today:
+            by_week.setdefault(_monday(on), []).append(run)
     weeks: list[DailySnapshot] = []
     week = _monday(since)
     while week <= today:
         last = min(week + timedelta(days=6), today)
-        value = parse_running_week(by_week.get(week, []), week.isoformat(), last.isoformat())
+        week_runs = by_week.get(week, [])
+        value = RunningValue(
+            week_start=week.isoformat(),
+            week_end=last.isoformat(),
+            km=round(sum(run.distance_km for run in week_runs), 1),
+            runs=len(week_runs),
+        )
         weeks.append(DailySnapshot(on=last, values={"running": value}))
         week += timedelta(days=7)
     return weeks
-
-
-def _activity_day(activity: Any) -> date | None:
-    started = activity.get("startTimeLocal") if isinstance(activity, Mapping) else None
-    return _date_from_iso(started[:10]) if isinstance(started, str) else None
 
 
 def _monday(on: date) -> date:

@@ -183,3 +183,78 @@ def test_running_bars_never_claim_zero_for_days_whose_runs_were_not_fetched(
 
     assert year == [("2026-11-01", 15.0), ("2026-12-01", 0.0)]
     assert weeks == [("2026-11-16", 10.0), ("2026-12-07", 0.0)]
+
+
+def _client_for(
+    tmp_path: Path, snapshots: list[DailySnapshot], runs: list[Run]
+) -> TestClient:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    store.write(SyncBatch(snapshots=snapshots, runs=runs))
+    app = create_app(
+        settings=Settings(
+            data_dir=tmp_path, tz="Asia/Kuala_Lumpur", web_dist=tmp_path / "missing-web"
+        ),
+        store=store,
+        enable_scheduler=False,
+    )
+    return TestClient(app)
+
+
+def _daily_week_to_date_snapshots(first: date, run_days: list[date]) -> list[DailySnapshot]:
+    return [
+        _week_to_date_snapshot(first + timedelta(days=offset), run_days)
+        for offset in range((LAST_SYNC_DAY - first).days + 1)
+    ]
+
+
+def test_running_bars_use_synced_week_totals_where_runs_were_not_stored(
+    tmp_path: Path, freeze_api_clock: Callable[[datetime], None]
+) -> None:
+    freeze_api_clock(KL_1100_ON_DEC_10)
+    run_days = _run_days()
+    stored_runs = [_five_km_run(on) for on in run_days if on >= date(2026, 12, 1)]
+    snapshots = _daily_week_to_date_snapshots(date(2026, 9, 28), run_days)
+
+    with _client_for(tmp_path, snapshots, stored_runs) as client:
+        year = _bars(client, "1y")
+        week = _bars(client, "7d")
+
+    assert year == [
+        ("2026-09-01", 5.0),
+        ("2026-10-01", 45.0),
+        ("2026-11-01", 35.0),
+        ("2026-12-01", 10.0),
+    ]
+    assert week == [
+        ("2026-12-03", 5.0),
+        ("2026-12-04", 0.0),
+        ("2026-12-05", 0.0),
+        ("2026-12-06", 0.0),
+        ("2026-12-07", 5.0),
+        ("2026-12-08", 0.0),
+        ("2026-12-09", 0.0),
+    ]
+
+
+def test_running_week_bar_follows_garmin_after_a_stored_run_was_deleted(
+    tmp_path: Path, freeze_api_clock: Callable[[datetime], None]
+) -> None:
+    freeze_api_clock(KL_1100_ON_DEC_10)
+    run_days = _run_days()
+    deleted_duplicate = Run(
+        activity_id="deleted-duplicate",
+        started_at=datetime(2026, 12, 7, 7, 5),
+        distance_km=5.0,
+        duration_s=1800,
+        avg_pace_min_per_km=6.0,
+        avg_hr=150,
+        max_hr=170,
+        activity_type="running",
+    )
+    stored_runs = [_five_km_run(on) for on in run_days] + [deleted_duplicate]
+    snapshots = _daily_week_to_date_snapshots(FIRST_SYNC_DAY, run_days)
+
+    with _client_for(tmp_path, snapshots, stored_runs) as client:
+        weeks = _bars(client, "4w")
+
+    assert weeks[-1] == ("2026-12-07", 5.0)

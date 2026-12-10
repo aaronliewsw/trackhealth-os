@@ -212,6 +212,11 @@ class SyncEngine:
                 return [_TOKEN_PERSISTENCE_NOTE]
         return []
 
+    def _record_backfill_status(self, state: str, error: str | None) -> None:
+        if self._inflight is None:
+            self._state = state
+            self._last_error = error
+
     def _run_sync(self, trigger: str) -> SyncOutcome:
         _ = trigger
         try:
@@ -297,6 +302,7 @@ class SyncEngine:
             with self._lock:
                 if self._store.load_token() == token:
                     self._auth_expired = True
+                self._record_backfill_status("error", str(exc))
                 last_success_at = self._last_success_at
             return BackfillSyncOutcome(
                 state="error",
@@ -306,6 +312,7 @@ class SyncEngine:
             )
         except Exception as exc:
             with self._lock:
+                self._record_backfill_status("error", _short_error(exc))
                 last_success_at = self._last_success_at
             return BackfillSyncOutcome(
                 state="error",
@@ -317,8 +324,10 @@ class SyncEngine:
         backfill_errors = list(getattr(backfill_outcome, "errors", ()))
         errors = backfill_errors + token_notes
         days_written = int(getattr(backfill_outcome, "days_written", 0))
-        if backfill_errors and days_written == 0:
+        stored_runs = int(getattr(backfill_outcome, "runs_written", 0))
+        if backfill_errors and days_written == 0 and stored_runs == 0:
             with self._lock:
+                self._record_backfill_status("error", "; ".join(errors))
                 last_success_at = self._last_success_at
             return BackfillSyncOutcome(
                 state="error",
@@ -331,6 +340,7 @@ class SyncEngine:
         with self._lock:
             self._auth_expired = False
             self._last_success_at = last_success_at
+            self._record_backfill_status("idle", "; ".join(errors) or None)
         return BackfillSyncOutcome(
             state="idle",
             days_written=days_written,

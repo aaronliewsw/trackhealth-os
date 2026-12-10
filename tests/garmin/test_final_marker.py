@@ -110,3 +110,39 @@ def test_backfill_marks_the_past_days_it_wrote_and_not_today(tmp_path: Path) -> 
         date(2026, 6, 27),
         date(2026, 6, 29),
     }
+
+
+def test_yesterday_stays_open_after_an_early_morning_sync(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    pull(DailyStatsClient({"2026-06-29": steps(7000, 25)}), store, now=at(29, 6, 21), tz=TZ)
+    pull(DailyStatsClient({"2026-06-29": steps(7400, 25)}), store, now=at(30, 6, 0), tz=TZ)
+
+    pull(DailyStatsClient({"2026-06-29": steps(9100, 31)}), store, now=at(30, 6, 8), tz=TZ)
+
+    assert store.series("steps", date(2026, 6, 29), date(2026, 6, 29)) == [
+        SeriesPoint(at=date(2026, 6, 29), value=9100.0)
+    ]
+    assert store.series("stress", date(2026, 6, 29), date(2026, 6, 29)) == [
+        SeriesPoint(at=date(2026, 6, 29), value=31.0)
+    ]
+
+
+class BulkStepsClient(DailyStatsClient):
+    def get_daily_steps(self, start: str, end: str) -> list[dict[str, object]]:
+        return [{"calendarDate": "2026-06-27", "totalSteps": None}]
+
+
+def test_backfill_bulk_history_never_erases_a_final_day(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+
+    backfill(
+        BulkStepsClient({"2026-06-27": steps(12000, 30)}),
+        store,
+        days=4,
+        tz=TZ,
+        today=date(2026, 6, 30),
+    )
+
+    assert store.series("steps", date(2026, 6, 27), date(2026, 6, 27)) == [
+        SeriesPoint(at=date(2026, 6, 27), value=12000.0)
+    ]

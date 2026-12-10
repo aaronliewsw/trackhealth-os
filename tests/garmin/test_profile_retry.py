@@ -30,8 +30,17 @@ def unexpired_token() -> str:
     return json.dumps({"di_token": jwt, "di_refresh_token": "refresh", "di_client_id": "cid"})
 
 
-def install_garmin(monkeypatch: pytest.MonkeyPatch, library_retries: int | None) -> list[str]:
+LIBRARY_RETRIES = "API Error 503 - Service Unavailable"
+LIBRARY_DOES_NOT_RETRY = "Connection broken: IncompleteRead"
+
+
+def install_garmin(
+    monkeypatch: pytest.MonkeyPatch,
+    library_retries: int | None,
+    error: str = LIBRARY_RETRIES,
+) -> tuple[list[str], list[Any]]:
     requests: list[str] = []
+    clients: list[Any] = []
 
     class Client:
         def loads(self, token: str) -> None:
@@ -45,11 +54,13 @@ def install_garmin(monkeypatch: pytest.MonkeyPatch, library_retries: int | None)
             self.client = Client()
             if library_retries is not None:
                 self.retry_attempts = library_retries
+            clients.append(self)
 
         def connectapi(self, path: str) -> Any:
-            for _attempt in range((library_retries or 0) + 1):
+            retries = getattr(self, "retry_attempts", 0) if error == LIBRARY_RETRIES else 0
+            for _attempt in range(retries + 1):
                 requests.append(path)
-            raise FakeConnectionError("API Error 503 - Service Unavailable")
+            raise FakeConnectionError(error)
 
     garmin_module = types.ModuleType("garminconnect")
     garmin_module.Garmin = Garmin
@@ -59,7 +70,7 @@ def install_garmin(monkeypatch: pytest.MonkeyPatch, library_retries: int | None)
     exceptions_module.GarminConnectTooManyRequestsError = FakeTooManyRequests
     monkeypatch.setitem(sys.modules, "garminconnect", garmin_module)
     monkeypatch.setitem(sys.modules, "garminconnect.exceptions", exceptions_module)
-    return requests
+    return requests, clients
 
 
 @pytest.fixture(autouse=True)
@@ -68,26 +79,28 @@ def no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
 
 
-def test_a_profile_503_is_retried_only_by_a_library_that_retries(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("library_retries", [None, 0, 3])
+@pytest.mark.parametrize("error", [LIBRARY_RETRIES, LIBRARY_DOES_NOT_RETRY])
+def test_a_failing_profile_request_is_retried_by_exactly_one_layer(
+    monkeypatch: pytest.MonkeyPatch, library_retries: int | None, error: str
 ) -> None:
-    requests = install_garmin(monkeypatch, library_retries=3)
-
-    with pytest.raises(FakeConnectionError):
-        auth.resume(unexpired_token())
-
-    assert len(requests) == 4
-
-
-def test_a_profile_503_is_retried_by_us_when_the_library_does_not_retry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    requests = install_garmin(monkeypatch, library_retries=None)
+    requests, _clients = install_garmin(monkeypatch, library_retries, error)
 
     with pytest.raises(FakeConnectionError):
         auth.resume(unexpired_token())
 
     assert len(requests) == 3
+
+
+def test_the_library_retry_is_restored_after_the_profile_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _requests, clients = install_garmin(monkeypatch, library_retries=3)
+
+    with pytest.raises(FakeConnectionError):
+        auth.resume(unexpired_token())
+
+    assert clients[0].retry_attempts == 3
 
 
 def test_the_installed_garminconnect_sends_one_retry_layer_on_a_profile_503(
@@ -104,9 +117,8 @@ def test_the_installed_garminconnect_sends_one_retry_layer_on_a_profile_503(
         raise GarminConnectConnectionError("API Error 503 - Service Unavailable")
 
     monkeypatch.setattr(garminconnect.client.Client, "_run_request", fail_with_503)
-    library_retries = getattr(garminconnect.Garmin(), "retry_attempts", 0)
 
     with pytest.raises(GarminConnectConnectionError):
         auth.resume(unexpired_token())
 
-    assert len(requests) == (library_retries + 1 if library_retries > 0 else 3)
+    assert len(requests) == 3

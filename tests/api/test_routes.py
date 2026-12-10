@@ -365,9 +365,7 @@ def test_get_runs_returns_newest_first_for_the_snapshot_window(tmp_path: Path) -
     )
     store.write(
         SyncBatch(
-            snapshots=[
-                DailySnapshot(on=date(2026, 6, 30), values={"steps": StepsValue(total=1)})
-            ],
+            snapshots=[DailySnapshot(on=date(2026, 6, 30), values={"steps": StepsValue(total=1)})],
             runs=[edge, outside, later],
         )
     )
@@ -489,7 +487,6 @@ def _metric_values() -> dict[str, object]:
             week_end="2026-07-05",
         ),
     }
-
 
 
 KUALA_LUMPUR = "Asia/Kuala_Lumpur"

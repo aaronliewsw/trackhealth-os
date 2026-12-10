@@ -30,9 +30,7 @@ class GarminSessionExpired(RuntimeError):
     """Raised when the stored Garmin session can no longer authenticate."""
 
     def __init__(self) -> None:
-        super().__init__(
-            "Garmin session expired. Reconnect your Garmin account to resume syncing."
-        )
+        super().__init__("Garmin session expired. Reconnect your Garmin account to resume syncing.")
 
 
 class GarminRateLimitCooldown(RuntimeError):

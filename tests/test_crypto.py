@@ -20,9 +20,7 @@ def test_encrypt_decrypt_token_round_trips(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.mark.parametrize("value", [None, "", "   "])
-def test_missing_encryption_key_raises(
-    monkeypatch: pytest.MonkeyPatch, value: str | None
-) -> None:
+def test_missing_encryption_key_raises(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
     if value is None:
         monkeypatch.delenv("TH_ENC_KEY", raising=False)
     else:

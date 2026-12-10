@@ -237,9 +237,7 @@ def parse_runs(raw: Any) -> list[Run]:
         distance_km = round(distance_m / 1000, 3)
         activity_type_raw = activity.get("activityType")
         type_key = (
-            activity_type_raw.get("typeKey")
-            if isinstance(activity_type_raw, Mapping)
-            else None
+            activity_type_raw.get("typeKey") if isinstance(activity_type_raw, Mapping) else None
         )
         runs.append(
             Run(

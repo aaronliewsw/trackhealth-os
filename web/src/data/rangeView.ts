@@ -96,3 +96,15 @@ export function buildRangeView({ range, endDay, data, agg, format, unit }: Range
     emptyMessage: null,
   };
 }
+
+export function shownRangeView(
+  view: RangeView | null,
+  selected: RangeKey,
+  failed: boolean,
+): RangeView | null {
+  return view && !(failed && view.range !== selected) ? view : null;
+}
+
+export function showsBaselineBand(range: RangeKey): boolean {
+  return range === "7d";
+}

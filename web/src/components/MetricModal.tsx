@@ -12,7 +12,7 @@ import {
   type NumberFormat,
 } from "../data/format";
 import type { MetricDisplaySpec } from "../data/metricRegistry";
-import { buildRangeView, type RangeData, type RangeView } from "../data/rangeView";
+import { buildRangeView, shownRangeView, showsBaselineBand, type RangeData, type RangeView } from "../data/rangeView";
 import { RANGE_KEYS, type RangeKey } from "../data/timeline";
 import type { MetricKey, ReadingsResponse, Run, StateMetric } from "../types";
 import { Chart, type ChartBand, type ChartPoint } from "./Chart";
@@ -471,7 +471,7 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
   );
   const runs = loaded?.data.kind === "runs" ? loaded.data.runs : null;
   const headlineMeta = withUnit(primaryValue, metricUnit(metric, spec));
-  const rangeView = view && !(rangeError && loaded?.range !== range) ? view : null;
+  const rangeView = shownRangeView(view, range, rangeError !== null);
   const statusMessage = loaded && rangeLoading ? `Loading ${range}.` : loaded && rangeError ? rangeError : null;
 
   return (
@@ -522,7 +522,7 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
 
         {rangeView ? (
           <RangePanel
-            band={spec.key === "hrv" && rangeView.range === "7d" ? hrvBand(metric, readings?.factors) : undefined}
+            band={spec.key === "hrv" && showsBaselineBand(rangeView.range) ? hrvBand(metric, readings?.factors) : undefined}
             isBusy={rangeLoading}
             metric={metric}
             spec={spec}

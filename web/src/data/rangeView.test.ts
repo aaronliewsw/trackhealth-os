@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Run } from "../types";
-import { buildRangeView } from "./rangeView";
+import { buildRangeView, shownRangeView, showsBaselineBand } from "./rangeView";
+import { RANGE_KEYS } from "./timeline";
 
 const today = "2026-12-10";
 
@@ -115,5 +116,26 @@ describe("buildRangeView", () => {
 
     expect(view.caption).toBe("Dec 2025 to Dec 2026");
     expect(view.summaryValue).toBe("34,132 steps");
+  });
+});
+
+describe("which range the popup shows", () => {
+  const sevenDays = buildRangeView({
+    range: "7d",
+    endDay: today,
+    data: { kind: "series", points: [{ at: "2026-12-09", value: 91 }] },
+    agg: "last",
+    format: "integer",
+    unit: "ms",
+  });
+
+  it("drops the old range's chart when a newly picked range fails to load", () => {
+    expect(shownRangeView(sevenDays, "4w", true)).toBeNull();
+    expect(shownRangeView(sevenDays, "4w", false)).toBe(sevenDays);
+    expect(shownRangeView(sevenDays, "7d", true)).toBe(sevenDays);
+  });
+
+  it("draws the HRV baseline band only where nightly values sit inside it", () => {
+    expect(RANGE_KEYS.filter(showsBaselineBand)).toEqual(["7d"]);
   });
 });

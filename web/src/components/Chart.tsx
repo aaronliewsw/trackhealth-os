@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { axisLabels, formatNumber, formatTicks, withUnit, type NumberFormat, type SlotLabel } from "../data/format";
+import { isIsolated, lineSegments } from "../data/chartGeometry";
 import { niceTicks } from "../data/timeline";
 
 export interface ChartPoint {
@@ -55,33 +56,6 @@ function useWidth() {
 function labelStride(count: number, plotWidth: number): number {
   const fit = Math.max(1, Math.floor(plotWidth / MIN_LABEL_GAP));
   return Math.max(1, Math.ceil(count / fit));
-}
-
-function lineSegments(points: readonly ChartPoint[], x: (index: number) => number, y: (value: number) => number): string[] {
-  const segments: string[] = [];
-  let current: string[] = [];
-
-  points.forEach((point, index) => {
-    if (point.value === null) {
-      if (current.length > 0) {
-        segments.push(current.join(" "));
-      }
-      current = [];
-      return;
-    }
-
-    current.push(`${current.length === 0 ? "M" : "L"} ${x(index)} ${y(point.value)}`);
-  });
-
-  if (current.length > 0) {
-    segments.push(current.join(" "));
-  }
-
-  return segments.filter((segment) => segment.includes("L"));
-}
-
-function isIsolated(points: readonly ChartPoint[], index: number): boolean {
-  return (points[index - 1]?.value ?? null) === null && (points[index + 1]?.value ?? null) === null;
 }
 
 export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", area = false, band, ceiling }: ChartProps) {

@@ -253,8 +253,19 @@ def test_running_week_bar_follows_garmin_after_a_stored_run_was_deleted(
     )
     stored_runs = [_five_km_run(on) for on in run_days] + [deleted_duplicate]
     snapshots = _daily_week_to_date_snapshots(FIRST_SYNC_DAY, run_days)
+    seen_before_deletion = RunningValue(
+        km=10.0, runs=2, week_start="2026-12-07", week_end="2026-12-07"
+    )
+    snapshots = [
+        DailySnapshot(on=snapshot.on, values={"running": seen_before_deletion})
+        if snapshot.on == date(2026, 12, 7)
+        else snapshot
+        for snapshot in snapshots
+    ]
 
     with _client_for(tmp_path, snapshots, stored_runs) as client:
         weeks = _bars(client, "4w")
+        days = _bars(client, "7d")
 
     assert weeks[-1] == ("2026-12-07", 5.0)
+    assert days[-3:] == [("2026-12-07", 5.0), ("2026-12-08", 0.0), ("2026-12-09", 0.0)]

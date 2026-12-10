@@ -25,15 +25,9 @@ import {
   metricDisplaySpecs,
   type MetricDisplaySpec,
   type MetricTone,
-  type NumberFormat,
 } from "./data/metricRegistry";
+import { formatNumber, toTitleCase, type NumberFormat } from "./data/format";
 import type { MetricKey, StateMetric, StateResponse } from "./types";
-
-const numberFormatter = new Intl.NumberFormat("en-US");
-const decimalFormatter = new Intl.NumberFormat("en-US", {
-  maximumFractionDigits: 1,
-  minimumFractionDigits: 1,
-});
 
 type MetricBadgeStyle = CSSProperties & {
   "--metric-badge-tone": string;
@@ -60,7 +54,7 @@ function formatPrimitive(value: unknown, format?: NumberFormat): string | null {
   }
 
   if (typeof value === "number") {
-    return format === "decimal1" ? decimalFormatter.format(value) : numberFormatter.format(value);
+    return formatNumber(value, format);
   }
 
   if (typeof value === "boolean") {
@@ -68,14 +62,6 @@ function formatPrimitive(value: unknown, format?: NumberFormat): string | null {
   }
 
   return String(value);
-}
-
-function toTitleCase(value: string): string {
-  return value
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1).toLowerCase()}`)
-    .join(" ");
 }
 
 function formatElapsed(fromIso: string | null, nowMs: number): string {

@@ -515,7 +515,6 @@ h3 {
 
 .metric-modal__headline-meta,
 .metric-modal__chart-head strong,
-.metric-modal__range-pill,
 .metric-modal__summary-grid dd,
 .metric-modal__factor-list dd {
   font-family: var(--font-mono);
@@ -602,16 +601,12 @@ h3 {
   line-height: var(--leading-snug);
 }
 
-.metric-modal__range-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--space-12);
-  padding: var(--space-1) var(--space-3);
-  border: var(--line-hair);
-  border-radius: var(--radius-pill);
+.metric-modal__range-caption {
   color: var(--secondary);
+  font-family: var(--font-mono);
   font-size: var(--text-micro);
+  font-feature-settings: "tnum" 1;
+  letter-spacing: 0;
   line-height: var(--leading-snug);
 }
 
@@ -631,33 +626,17 @@ h3 {
 
 .metric-modal__chart-frame {
   position: relative;
-  min-height: var(--space-16);
-  aspect-ratio: 680 / 264;
-  display: grid;
-}
-
-.metric-modal__chart-visual {
   min-width: 0;
   display: grid;
 }
 
-.metric-modal__chart-visual > * {
-  grid-area: 1 / 1;
-}
-
-.metric-modal__chart-frame .metric-chart,
 .metric-modal__empty--chart {
-  width: 100%;
-  height: 100%;
-}
-
-.metric-modal__empty--chart {
-  min-height: 100%;
+  min-height: 232px;
   padding: var(--space-4);
   text-align: center;
 }
 
-.metric-modal__chart-frame--busy .metric-modal__chart-visual {
+.metric-modal__chart-frame--busy > :not(.metric-modal__chart-status) {
   opacity: 0.62;
 }
 
@@ -685,11 +664,34 @@ h3 {
   gap: var(--space-3);
 }
 
+.metric-chart__frame {
+  min-width: 0;
+  min-height: 232px;
+}
+
 .metric-chart {
-  width: 100%;
-  height: auto;
   display: block;
   overflow: visible;
+}
+
+.metric-chart__axis-label--secondary {
+  fill: var(--secondary);
+  opacity: 0.72;
+}
+
+.metric-chart__band-label {
+  fill: var(--positive);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0;
+}
+
+.metric-chart__dot {
+  fill: var(--accent);
+}
+
+.metric-chart--positive .metric-chart__dot {
+  fill: var(--positive);
 }
 
 .metric-chart__gridline {
@@ -718,9 +720,13 @@ h3 {
   font-weight: var(--weight-medium);
 }
 
-.metric-chart__value-label--positive {
-  fill: var(--positive);
+.metric-chart__so-far-label {
+  fill: var(--secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0;
 }
+
 
 .metric-chart__line {
   fill: none;
@@ -744,15 +750,16 @@ h3 {
   opacity: 0.72;
 }
 
-.metric-chart__indicator {
-  stroke: var(--positive);
-  stroke-width: 1.5;
-  stroke-dasharray: 4 4;
-  vector-effect: non-scaling-stroke;
-}
 
 .metric-chart__bar {
   fill: var(--positive);
+}
+
+.metric-chart__bar--partial {
+  fill: var(--positive-soft);
+  stroke: var(--positive);
+  stroke-dasharray: 3 2;
+  stroke-width: 1;
 }
 
 .metric-chart__point {
@@ -809,6 +816,58 @@ h3 {
 .metric-modal__factor-list {
   padding-top: var(--space-3);
   border-top: var(--line-hair);
+}
+
+.run-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-list__item {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 3fr);
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border: var(--line-hair);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.run-list__when {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.run-list__when strong {
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+}
+
+.run-list__when span,
+.run-list__stats dt {
+  color: var(--secondary);
+  font-size: var(--text-micro);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.run-list__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.run-list__stats dd {
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-mono);
+  font-feature-settings: "tnum" 1;
+  font-size: var(--text-body);
+  letter-spacing: 0;
 }
 
 .state-panel {
@@ -924,11 +983,23 @@ h3 {
     flex-direction: column;
   }
 
-  .metric-modal__range-tabs,
+  .metric-modal__range-tabs {
+    width: 100%;
+  }
+
   .metric-modal__summary-grid,
   .metric-modal__factor-list {
     width: 100%;
     grid-template-columns: 1fr;
+  }
+
+  .run-list__item {
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+  }
+
+  .run-list__stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

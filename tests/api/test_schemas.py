@@ -1,7 +1,13 @@
 import json
 from pathlib import Path
 
-from trackhealth.api.schemas import MetricsResponse, ReadingsResponse, SeriesResponse, StateResponse
+from trackhealth.api.schemas import (
+    MetricsResponse,
+    ReadingsResponse,
+    RunsResponse,
+    SeriesResponse,
+    StateResponse,
+)
 from trackhealth.metrics.registry import REGISTRY
 
 CONTRACT_FIXTURES = Path(__file__).parents[1] / "fixtures" / "contract"
@@ -37,6 +43,13 @@ def test_readings_fixture_validates_against_frozen_contract() -> None:
     assert response.metric == "hrv"
     assert response.on.isoformat() == "2026-06-30"
     assert response.readings
+
+
+def test_runs_fixture_validates_against_frozen_contract() -> None:
+    response = RunsResponse.model_validate(load_fixture("runs.json"))
+
+    assert response.range == "7d"
+    assert response.runs == sorted(response.runs, key=lambda run: run.started_at)
 
 
 def test_metrics_fixture_validates_against_registry() -> None:

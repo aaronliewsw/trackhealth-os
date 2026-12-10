@@ -13,6 +13,9 @@ const seriesFixturePath = fileURLToPath(
 const readingsFixturePath = fileURLToPath(
   new URL("../tests/fixtures/contract/readings.json", import.meta.url),
 );
+const runsFixturePath = fileURLToPath(
+  new URL("../tests/fixtures/contract/runs.json", import.meta.url),
+);
 
 function readJsonFixture(pathname: string): Record<string, unknown> {
   return JSON.parse(readFileSync(pathname, "utf8")) as Record<string, unknown>;
@@ -137,6 +140,13 @@ function stateMockPlugin(): Plugin {
 
     if (pathname === "/api/state") {
       sendJson(response, mockedState());
+      return;
+    }
+
+    if (pathname === "/api/runs") {
+      const runs = readJsonFixture(runsFixturePath);
+      runs.range = requestUrl.searchParams.get("range") ?? runs.range;
+      sendJson(response, runs);
       return;
     }
 

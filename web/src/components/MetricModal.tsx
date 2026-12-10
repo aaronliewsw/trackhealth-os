@@ -1,19 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { fetchReadings, fetchSeries } from "../data/api";
-import type { MetricDisplaySpec, NumberFormat } from "../data/metricRegistry";
-import type {
-  MetricKey,
-  MetricReading,
-  ReadingsResponse,
-  SeriesPoint,
-  SeriesResponse,
-  StateMetric,
-} from "../types";
-
-const RANGE_OPTIONS = ["1d", "7d", "4w", "1y"] as const;
-
-type RangeKey = (typeof RANGE_OPTIONS)[number];
-type ChartTone = "accent" | "positive";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { fetchReadings, fetchRuns, fetchSeries } from "../data/api";
+import {
+  formatDuration,
+  formatNumber,
+  formatPace,
+  formatWallTime,
+  formatWeekday,
+  slotLabel,
+  toTitleCase,
+  withUnit,
+  type NumberFormat,
+} from "../data/format";
+import type { MetricDisplaySpec } from "../data/metricRegistry";
+import { buildRangeView, shownRangeView, showsBaselineBand, type RangeData, type RangeView } from "../data/rangeView";
+import { RANGE_KEYS, type RangeKey } from "../data/timeline";
+import type { MetricKey, ReadingsResponse, Run, StateMetric } from "../types";
+import { Chart, type ChartBand, type ChartPoint } from "./Chart";
 
 interface MetricModalProps {
   metric: StateMetric;
@@ -22,40 +24,10 @@ interface MetricModalProps {
   onClose: () => void;
 }
 
-interface ChartDatum {
-  at: string;
-  label: string;
-  value: number;
-}
-
-interface ChartDomain {
-  min: number;
-  max: number;
-}
-
-interface DisplayedSeries {
+interface LoadedRange {
   range: RangeKey;
-  response: SeriesResponse;
+  data: RangeData;
 }
-
-const chartFrame = {
-  width: 680,
-  height: 264,
-  top: 20,
-  right: 20,
-  bottom: 36,
-  left: 56,
-};
-
-const numberFormatter = new Intl.NumberFormat("en-US");
-const decimalFormatter = new Intl.NumberFormat("en-US", {
-  maximumFractionDigits: 1,
-  minimumFractionDigits: 1,
-});
-const compactFormatter = new Intl.NumberFormat("en-US", {
-  maximumFractionDigits: 1,
-  notation: "compact",
-});
 
 const detailTitles: Record<MetricKey, string> = {
   sleep: "Sleep trend",
@@ -67,10 +39,8 @@ const detailTitles: Record<MetricKey, string> = {
   vo2_max: "Cardio estimate",
   fitness_age: "Fitness age",
   training_readiness: "Readiness factors",
-  running: "Running distance",
+  running: "Runs",
 };
-
-const sparseSeriesMessage = "Not enough history yet — still syncing";
 
 function readField(value: object, field: string): unknown {
   return (value as Record<string, unknown>)[field];
@@ -78,22 +48,6 @@ function readField(value: object, field: string): unknown {
 
 function asNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function formatNumber(value: number, format?: NumberFormat): string {
-  return format === "decimal1" ? decimalFormatter.format(value) : numberFormatter.format(Math.round(value));
-}
-
-function formatAxisValue(value: number, format?: NumberFormat): string {
-  if (Math.abs(value) >= 10000) {
-    return compactFormatter.format(value);
-  }
-
-  if (format === "decimal1" || Math.abs(value) < 10) {
-    return decimalFormatter.format(value);
-  }
-
-  return numberFormatter.format(Math.round(value));
 }
 
 function formatPrimitive(value: unknown, format?: NumberFormat): string | null {
@@ -112,575 +66,184 @@ function formatPrimitive(value: unknown, format?: NumberFormat): string | null {
   return String(value);
 }
 
-function timestampFor(value: string): number {
-  return new Date(value.includes("T") ? value : `${value}T00:00:00`).getTime();
-}
-
-function sortByTimestamp<T extends { at: string }>(items: T[]): T[] {
-  return items
-    .map((item, index) => ({ index, item, timestamp: timestampFor(item.at) }))
-    .sort((left, right) => {
-      const leftIsValid = Number.isFinite(left.timestamp);
-      const rightIsValid = Number.isFinite(right.timestamp);
-
-      if (leftIsValid && rightIsValid && left.timestamp !== right.timestamp) {
-        return left.timestamp - right.timestamp;
-      }
-
-      return left.index - right.index;
-    })
-    .map(({ item }) => item);
-}
-
-function formatDateLabel(value: string): string {
-  const date = new Date(value.includes("T") ? value : `${value}T00:00:00`);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat("en-US", {
-    day: "2-digit",
-    month: "short",
-  }).format(date);
-}
-
-function formatTimeLabel(value: string): string {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
-function toTitleCase(value: string): string {
-  return value
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1).toLowerCase()}`)
-    .join(" ");
-}
-
-function toSeriesData(points: SeriesPoint[]): ChartDatum[] {
-  return sortByTimestamp(points)
-    .filter((point) => Number.isFinite(point.value))
-    .map((point) => ({
-      at: point.at,
-      label: formatDateLabel(point.at),
-      value: point.value,
-    }));
-}
-
-function toReadingData(readings: MetricReading[]): ChartDatum[] {
-  return sortByTimestamp(readings)
-    .filter((reading) => Number.isFinite(reading.value))
-    .map((reading) => ({
-      at: reading.at,
-      label: formatTimeLabel(reading.at),
-      value: reading.value,
-    }));
-}
-
-function isColumnMetric(key: MetricKey): boolean {
-  return key === "steps" || key === "running";
-}
-
 function metricUnit(metric: StateMetric, spec: MetricDisplaySpec): string | null {
   return metric.unit ?? spec.unit;
 }
 
-function getDomain(values: number[], includeZero: boolean): ChartDomain {
-  if (values.length === 0) {
-    return { min: 0, max: 1 };
-  }
-
-  let min = Math.min(...values);
-  let max = Math.max(...values);
-
-  if (includeZero) {
-    min = Math.min(0, min);
-    max = Math.max(0, max);
-  }
-
-  if (min === max) {
-    const padding = Math.max(Math.abs(max) * 0.12, 1);
-    return { min: min - padding, max: max + padding };
-  }
-
-  const padding = (max - min) * 0.12;
-
-  return {
-    min: includeZero ? min : min - padding,
-    max: max + padding,
-  };
+function isRunning(spec: MetricDisplaySpec): boolean {
+  return spec.key === "running";
 }
 
-function yFor(value: number, domain: ChartDomain): number {
-  const plotHeight = chartFrame.height - chartFrame.top - chartFrame.bottom;
-  const domainSpan = domain.max - domain.min;
+function rangeFormat(spec: MetricDisplaySpec): NumberFormat {
+  return isRunning(spec) ? "decimal2" : (spec.valueFormat ?? "integer");
+}
 
-  if (!Number.isFinite(value) || !Number.isFinite(domainSpan) || domainSpan <= 0) {
-    return chartFrame.top + plotHeight / 2;
+function hrvBand(metric: StateMetric, factors: ReadingsResponse["factors"] | undefined): ChartBand | undefined {
+  const low = asNumber(factors?.baseline_low) ?? asNumber(readField(metric.value, "baseline_low"));
+  const high = asNumber(factors?.baseline_high) ?? asNumber(readField(metric.value, "baseline_high"));
+  return low !== null && high !== null ? { low, high, label: "baseline" } : undefined;
+}
+
+function chartPoints(view: RangeView): ChartPoint[] {
+  return view.slots.map((slot) => ({
+    key: slot.start,
+    label: slotLabel(slot.start, slot.unit),
+    value: slot.value,
+    complete: slot.complete,
+  }));
+}
+
+function loadRange(spec: MetricDisplaySpec, range: RangeKey): Promise<RangeData> {
+  if (isRunning(spec)) {
+    return fetchRuns(range).then((response) => ({ kind: "runs", runs: response.runs }));
   }
 
+  return fetchSeries(spec.key, range).then((response) => ({ kind: "series", points: response.points }));
+}
+
+function RangePanel({
+  band,
+  isBusy,
+  metric,
+  spec,
+  statusMessage,
+  view,
+}: {
+  band?: ChartBand;
+  isBusy: boolean;
+  metric: StateMetric;
+  spec: MetricDisplaySpec;
+  statusMessage: string | null;
+  view: RangeView;
+}) {
+  const unit = metricUnit(metric, spec);
+  const useColumns = spec.agg === "sum" || isRunning(spec);
+  const showChart = view.range !== "1d" && view.emptyMessage === null;
+
   return (
-    chartFrame.height -
-    chartFrame.bottom -
-    ((value - domain.min) / domainSpan) * plotHeight
+    <section aria-busy={isBusy || undefined} aria-label={`${spec.label} ${view.range} range`} className="metric-modal__chart-block">
+      <div className="metric-modal__chart-head">
+        <div>
+          <p className="metric-modal__mini-label">{view.summaryLabel}</p>
+          <strong>{view.summaryValue ?? "No data"}</strong>
+        </div>
+        <span className="metric-modal__range-caption">{view.caption}</span>
+      </div>
+      <div className={`metric-modal__chart-frame${isBusy ? " metric-modal__chart-frame--busy" : ""}`}>
+        {showChart ? (
+          <Chart
+            ariaLabel={`${spec.label}, ${view.caption}`}
+            band={band}
+            ceiling={spec.scaleMax}
+            format={rangeFormat(spec)}
+            kind={useColumns ? "column" : "line"}
+            points={chartPoints(view)}
+            unit={unit}
+          />
+        ) : view.emptyMessage ? (
+          <div className="metric-modal__empty metric-modal__empty--chart">{view.emptyMessage}</div>
+        ) : null}
+        {statusMessage ? (
+          <p className="metric-modal__chart-status" role="status">
+            {statusMessage}
+          </p>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
-function xFor(index: number, length: number): number {
-  const plotWidth = chartFrame.width - chartFrame.left - chartFrame.right;
+function RangePlaceholder({ isBusy, message, spec, range }: { isBusy: boolean; message: string; spec: MetricDisplaySpec; range: RangeKey }) {
+  return (
+    <section aria-busy={isBusy || undefined} aria-label={`${spec.label} ${range} range`} className="metric-modal__chart-block">
+      <div className="metric-modal__empty metric-modal__empty--chart" role={isBusy ? "status" : "alert"}>
+        {message}
+      </div>
+    </section>
+  );
+}
 
-  if (!Number.isFinite(index) || length <= 1) {
-    return chartFrame.left + plotWidth / 2;
+function readingPoints(readings: ReadingsResponse): ChartPoint[] {
+  return [...readings.readings]
+    .filter((reading) => Number.isFinite(reading.value))
+    .sort((left, right) => new Date(left.at).getTime() - new Date(right.at).getTime())
+    .map((reading) => ({
+      key: reading.at,
+      label: { primary: formatWallTime(reading.at), secondary: null },
+      value: reading.value,
+    }));
+}
+
+function ReadingDetailChart({ metric, spec, readings }: { metric: StateMetric; spec: MetricDisplaySpec; readings: ReadingsResponse }) {
+  const points = readingPoints(readings);
+
+  if (points.length === 0) {
+    return <div className="metric-modal__empty">No chart points returned.</div>;
   }
 
-  const safeIndex = Math.min(Math.max(index, 0), length - 1);
-  return chartFrame.left + (plotWidth * safeIndex) / (length - 1);
+  return (
+    <Chart
+      area={spec.key === "stress" || spec.key === "body_battery"}
+      ariaLabel={`${spec.label} readings on ${formatWeekday(readings.on)}`}
+      band={spec.key === "hrv" ? hrvBand(metric, readings.factors) : undefined}
+      ceiling={spec.scaleMax}
+      format={spec.valueFormat ?? "integer"}
+      kind={spec.key === "steps" ? "column" : "line"}
+      points={points}
+      tone="positive"
+      unit={metricUnit(metric, spec)}
+    />
+  );
 }
 
-function gridTicks(domain: ChartDomain): number[] {
-  return [domain.min, domain.min + (domain.max - domain.min) / 2, domain.max];
-}
-
-function linePath(data: ChartDatum[], domain: ChartDomain): string {
-  if (data.length < 2) {
-    return "";
-  }
-
-  return data
-    .map((datum, index) => {
-      const command = index === 0 ? "M" : "L";
-      return `${command} ${xFor(index, data.length)} ${yFor(datum.value, domain)}`;
-    })
-    .join(" ");
-}
-
-function areaPath(data: ChartDatum[], domain: ChartDomain): string {
-  if (data.length < 2) {
-    return "";
-  }
-
-  const baseY = chartFrame.height - chartFrame.bottom;
-  const lastX = xFor(data.length - 1, data.length);
-  const firstX = xFor(0, data.length);
-
-  return `${linePath(data, domain)} L ${lastX} ${baseY} L ${firstX} ${baseY} Z`;
-}
-
-function lastDatum(data: ChartDatum[]): ChartDatum | null {
-  return data.length > 0 ? data[data.length - 1] : null;
-}
-
-function renderGrid(domain: ChartDomain, format?: NumberFormat) {
-  return gridTicks(domain).map((tick) => {
-    const y = yFor(tick, domain);
-
-    return (
-      <g key={tick}>
-        <line
-          className="metric-chart__gridline"
-          x1={chartFrame.left}
-          x2={chartFrame.width - chartFrame.right}
-          y1={y}
-          y2={y}
-        />
-        <text className="metric-chart__axis-label" x={chartFrame.left - 8} y={y + 4} textAnchor="end">
-          {formatAxisValue(tick, format)}
-        </text>
-      </g>
-    );
-  });
-}
-
-function renderXAxisLabels(data: ChartDatum[]) {
-  if (data.length === 0) {
+function RunList({ runs }: { runs: readonly Run[] }) {
+  if (runs.length === 0) {
     return null;
   }
 
-  const first = data[0];
-  const last = data[data.length - 1];
-  const y = chartFrame.height - 8;
-
-  if (first.label === last.label) {
-    return (
-      <text className="metric-chart__axis-label" x={chartFrame.left} y={y}>
-        {first.label}
-      </text>
-    );
-  }
-
   return (
-    <>
-      <text className="metric-chart__axis-label" x={chartFrame.left} y={y}>
-        {first.label}
-      </text>
-      <text
-        className="metric-chart__axis-label"
-        x={chartFrame.width - chartFrame.right}
-        y={y}
-        textAnchor="end"
-      >
-        {last.label}
-      </text>
-    </>
-  );
-}
-
-function LineSvgChart({
-  data,
-  valueFormat,
-  unit,
-  ariaLabel,
-  tone = "accent",
-  area = false,
-  baseline,
-  indicator,
-}: {
-  data: ChartDatum[];
-  valueFormat?: NumberFormat;
-  unit?: string | null;
-  ariaLabel: string;
-  tone?: ChartTone;
-  area?: boolean;
-  baseline?: { low: number; high: number };
-  indicator?: { value: number; label: string };
-}) {
-  if (data.length === 0) {
-    return <div className="metric-modal__empty">No chart points returned.</div>;
-  }
-
-  const domainValues = data.map((datum) => datum.value);
-
-  if (baseline) {
-    domainValues.push(baseline.low, baseline.high);
-  }
-
-  if (indicator) {
-    domainValues.push(indicator.value);
-  }
-
-  const domain = getDomain(domainValues, false);
-  const latest = lastDatum(data);
-  const latestX = latest ? xFor(data.length - 1, data.length) : chartFrame.left;
-  const latestY = latest ? yFor(latest.value, domain) : chartFrame.top;
-  const labelX = latestX > chartFrame.width - chartFrame.right - 96 ? latestX - 8 : latestX + 8;
-  const labelAnchor = latestX > chartFrame.width - chartFrame.right - 96 ? "end" : "start";
-  const lineClassName =
-    tone === "positive" ? "metric-chart__line metric-chart__line--positive" : "metric-chart__line";
-  const trendPath = linePath(data, domain);
-  const filledAreaPath = areaPath(data, domain);
-
-  return (
-    <svg className={`metric-chart metric-chart--${tone}`} role="img" aria-label={ariaLabel} viewBox="0 0 680 264">
-      {renderGrid(domain, valueFormat)}
-      {baseline ? (
-        <rect
-          className="metric-chart__band"
-          x={chartFrame.left}
-          y={Math.min(yFor(baseline.high, domain), yFor(baseline.low, domain))}
-          width={chartFrame.width - chartFrame.left - chartFrame.right}
-          height={Math.abs(yFor(baseline.low, domain) - yFor(baseline.high, domain))}
-        />
-      ) : null}
-      {area && filledAreaPath ? <path className="metric-chart__area" d={filledAreaPath} /> : null}
-      {trendPath ? <path className={lineClassName} d={trendPath} /> : null}
-      {indicator ? (
-        <>
-          <line
-            className="metric-chart__indicator"
-            x1={chartFrame.left}
-            x2={chartFrame.width - chartFrame.right}
-            y1={yFor(indicator.value, domain)}
-            y2={yFor(indicator.value, domain)}
-          />
-          <text
-            className="metric-chart__value-label metric-chart__value-label--positive"
-            x={chartFrame.width - chartFrame.right}
-            y={yFor(indicator.value, domain) - 8}
-            textAnchor="end"
-          >
-            {indicator.label}
-          </text>
-        </>
-      ) : null}
-      {latest ? (
-        <>
-          <circle className="metric-chart__point" cx={latestX} cy={latestY} r="4" />
-          <text className="metric-chart__value-label" x={labelX} y={latestY - 8} textAnchor={labelAnchor}>
-            {formatNumber(latest.value, valueFormat)}
-            {unit ? ` ${unit}` : ""}
-          </text>
-        </>
-      ) : null}
-      {renderXAxisLabels(data)}
-    </svg>
-  );
-}
-
-function ColumnSvgChart({
-  data,
-  valueFormat,
-  unit,
-  ariaLabel,
-}: {
-  data: ChartDatum[];
-  valueFormat?: NumberFormat;
-  unit?: string | null;
-  ariaLabel: string;
-}) {
-  if (data.length === 0) {
-    return <div className="metric-modal__empty">No chart points returned.</div>;
-  }
-
-  const domain = getDomain(
-    data.map((datum) => datum.value),
-    true,
-  );
-  const plotWidth = chartFrame.width - chartFrame.left - chartFrame.right;
-  const slotWidth = plotWidth / data.length;
-  const barWidth = Math.max(8, slotWidth * 0.56);
-  const zeroY = yFor(0, domain);
-  const maxPoint = data.reduce((highest, datum) => (datum.value > highest.value ? datum : highest), data[0]);
-  const maxIndex = data.findIndex((datum) => datum === maxPoint);
-  const maxX = chartFrame.left + slotWidth * maxIndex + slotWidth / 2;
-  const maxY = yFor(maxPoint.value, domain);
-
-  return (
-    <svg className="metric-chart" role="img" aria-label={ariaLabel} viewBox="0 0 680 264">
-      {renderGrid(domain, valueFormat)}
-      <line
-        className="metric-chart__axis-line"
-        x1={chartFrame.left}
-        x2={chartFrame.width - chartFrame.right}
-        y1={zeroY}
-        y2={zeroY}
-      />
-      {data.map((datum, index) => {
-        const centerX = chartFrame.left + slotWidth * index + slotWidth / 2;
-        const valueY = yFor(datum.value, domain);
-        const y = Math.min(valueY, zeroY);
-        const height = Math.max(1, Math.abs(zeroY - valueY));
-
-        return (
-          <rect
-            className="metric-chart__bar"
-            key={`${datum.at}-${index}`}
-            x={centerX - barWidth / 2}
-            y={y}
-            width={barWidth}
-            height={height}
-          />
-        );
-      })}
-      <text className="metric-chart__value-label" x={maxX} y={maxY - 8} textAnchor="middle">
-        {formatNumber(maxPoint.value, valueFormat)}
-        {unit ? ` ${unit}` : ""}
-      </text>
-      {renderXAxisLabels(data)}
-    </svg>
-  );
-}
-
-function ChartFrame({
-  children,
-  isBusy = false,
-  statusMessage,
-}: {
-  children: ReactNode;
-  isBusy?: boolean;
-  statusMessage?: string | null;
-}) {
-  return (
-    <div className={`metric-modal__chart-frame${isBusy ? " metric-modal__chart-frame--busy" : ""}`}>
-      <div className="metric-modal__chart-visual">{children}</div>
-      {statusMessage ? (
-        <p className="metric-modal__chart-status" role="status">
-          {statusMessage}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function MetricTrendChart({
-  series,
-  metric,
-  spec,
-  range,
-  isBusy = false,
-  statusMessage,
-}: {
-  series: SeriesResponse;
-  metric: StateMetric;
-  spec: MetricDisplaySpec;
-  range: RangeKey;
-  isBusy?: boolean;
-  statusMessage?: string | null;
-}) {
-  const data = toSeriesData(series.points);
-  const unit = metricUnit(metric, spec);
-  const useColumns = isColumnMetric(spec.key);
-  const hasEnoughHistory = data.length >= 2;
-  const rangeTotal = data.reduce((total, datum) => total + datum.value, 0);
-  const latest = lastDatum(data);
-  const summary = !hasEnoughHistory
-    ? "--"
-    : useColumns
-    ? `${formatNumber(rangeTotal, spec.valueFormat)}${unit ? ` ${unit}` : ""}`
-    : latest
-      ? `${formatNumber(latest.value, spec.valueFormat)}${unit ? ` ${unit}` : ""}`
-      : "--";
-
-  return (
-    <section
-      aria-busy={isBusy || undefined}
-      aria-label={`${spec.label} ${range} range`}
-      className="metric-modal__chart-block"
-    >
-      <div className="metric-modal__chart-head">
-        <div>
-          <p className="metric-modal__mini-label">{useColumns ? "Range total" : "Range trend"}</p>
-          <strong>{summary}</strong>
-        </div>
-        <span className="metric-modal__range-pill">{range}</span>
-      </div>
-      <ChartFrame isBusy={isBusy} statusMessage={statusMessage}>
-        {!hasEnoughHistory ? (
-          <div className="metric-modal__empty metric-modal__empty--chart">{sparseSeriesMessage}</div>
-        ) : useColumns ? (
-          <ColumnSvgChart
-            ariaLabel={`${spec.label} ${range} column chart`}
-            data={data}
-            unit={unit}
-            valueFormat={spec.valueFormat}
-          />
-        ) : (
-          <LineSvgChart
-            ariaLabel={`${spec.label} ${range} trend line chart`}
-            data={data}
-            unit={unit}
-            valueFormat={spec.valueFormat}
-          />
-        )}
-      </ChartFrame>
-    </section>
-  );
-}
-
-function MetricTrendPlaceholder({
-  isBusy,
-  message,
-  range,
-  spec,
-}: {
-  isBusy: boolean;
-  message: string;
-  range: RangeKey;
-  spec: MetricDisplaySpec;
-}) {
-  const useColumns = isColumnMetric(spec.key);
-
-  return (
-    <section
-      aria-busy={isBusy || undefined}
-      aria-label={`${spec.label} ${range} range`}
-      className="metric-modal__chart-block"
-    >
-      <div className="metric-modal__chart-head">
-        <div>
-          <p className="metric-modal__mini-label">{useColumns ? "Range total" : "Range trend"}</p>
-          <strong>--</strong>
-        </div>
-        <span className="metric-modal__range-pill">{range}</span>
-      </div>
-      <ChartFrame>
-        <div className="metric-modal__empty metric-modal__empty--chart" role={isBusy ? "status" : "alert"}>
-          {message}
-        </div>
-      </ChartFrame>
-    </section>
-  );
-}
-
-function factorNumber(factors: ReadingsResponse["factors"] | undefined, key: string): number | null {
-  return asNumber(factors?.[key]);
-}
-
-function HrvReadingChart({
-  metric,
-  spec,
-  readings,
-}: {
-  metric: StateMetric;
-  spec: MetricDisplaySpec;
-  readings: ReadingsResponse;
-}) {
-  const data = toReadingData(readings.readings);
-  const baselineLow = factorNumber(readings.factors, "baseline_low") ?? asNumber(readField(metric.value, "baseline_low"));
-  const baselineHigh =
-    factorNumber(readings.factors, "baseline_high") ?? asNumber(readField(metric.value, "baseline_high"));
-  const weeklyAvg = asNumber(readField(metric.value, "weekly_avg"));
-  const baseline =
-    baselineLow !== null && baselineHigh !== null ? { low: baselineLow, high: baselineHigh } : undefined;
-  const indicator =
-    weeklyAvg !== null ? { value: weeklyAvg, label: `weekly avg ${formatNumber(weeklyAvg, spec.valueFormat)}` } : undefined;
-
-  return (
-    <LineSvgChart
-      ariaLabel="HRV nightly readings with baseline band"
-      baseline={baseline}
-      data={data}
-      indicator={indicator}
-      tone="positive"
-      unit={metricUnit(metric, spec)}
-      valueFormat={spec.valueFormat}
-    />
-  );
-}
-
-function ReadingDetailChart({
-  metric,
-  spec,
-  readings,
-}: {
-  metric: StateMetric;
-  spec: MetricDisplaySpec;
-  readings: ReadingsResponse;
-}) {
-  const data = toReadingData(readings.readings);
-
-  if (spec.key === "hrv") {
-    return <HrvReadingChart metric={metric} readings={readings} spec={spec} />;
-  }
-
-  if (spec.key === "steps") {
-    return (
-      <ColumnSvgChart
-        ariaLabel="Steps intraday readings column chart"
-        data={data}
-        unit={metricUnit(metric, spec)}
-        valueFormat={spec.valueFormat}
-      />
-    );
-  }
-
-  return (
-    <LineSvgChart
-      area={spec.key === "stress" || spec.key === "body_battery"}
-      ariaLabel={`${spec.label} intraday readings line chart`}
-      data={data}
-      tone="positive"
-      unit={metricUnit(metric, spec)}
-      valueFormat={spec.valueFormat}
-    />
+    <ol className="run-list">
+      {runs.map((run) => (
+        <li className="run-list__item" key={run.activity_id}>
+          <div className="run-list__when">
+            <strong>{formatWeekday(run.started_at)}</strong>
+            <span>
+              {formatWallTime(run.started_at)} / {toTitleCase(run.activity_type)}
+            </span>
+          </div>
+          <dl className="run-list__stats">
+            <div>
+              <dt>Distance</dt>
+              <dd>{withUnit(formatNumber(run.distance_km, "decimal2"), "km")}</dd>
+            </div>
+            <div>
+              <dt>Time</dt>
+              <dd>{formatDuration(run.duration_s)}</dd>
+            </div>
+            <div>
+              <dt>Pace</dt>
+              <dd>{run.avg_pace_min_per_km === null ? "No data" : formatPace(run.avg_pace_min_per_km)}</dd>
+            </div>
+            <div>
+              <dt>Avg HR</dt>
+              <dd>{run.avg_hr === null ? "No data" : withUnit(formatNumber(run.avg_hr), "bpm")}</dd>
+            </div>
+            {run.avg_cadence !== null ? (
+              <div>
+                <dt>Cadence</dt>
+                <dd>{withUnit(formatNumber(run.avg_cadence), "spm")}</dd>
+              </div>
+            ) : null}
+            {run.elevation_gain_m !== null ? (
+              <div>
+                <dt>Elevation</dt>
+                <dd>{withUnit(formatNumber(run.elevation_gain_m), "m")}</dd>
+              </div>
+            ) : null}
+          </dl>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -746,12 +309,14 @@ function MetricDetailPanel({
   readings,
   readingsError,
   readingsLoading,
+  runs,
 }: {
   metric: StateMetric;
   spec: MetricDisplaySpec;
   readings: ReadingsResponse | null;
   readingsError: string | null;
   readingsLoading: boolean;
+  runs: readonly Run[] | null;
 }) {
   const hasFineGrainedReadings = metric.has_readings || spec.hasReadings;
 
@@ -761,6 +326,8 @@ function MetricDetailPanel({
         <p className="metric-modal__mini-label">Detail</p>
         <strong>{detailTitles[spec.key]}</strong>
       </div>
+
+      {runs ? <RunList runs={runs} /> : null}
 
       {hasFineGrainedReadings ? (
         <div className="metric-modal__reading-block">
@@ -787,9 +354,9 @@ function MetricDetailPanel({
 
 export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModalProps) {
   const [range, setRange] = useState<RangeKey>("7d");
-  const [displayedSeries, setDisplayedSeries] = useState<DisplayedSeries | null>(null);
-  const [seriesLoading, setSeriesLoading] = useState(true);
-  const [seriesError, setSeriesError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<LoadedRange | null>(null);
+  const [rangeLoading, setRangeLoading] = useState(true);
+  const [rangeError, setRangeError] = useState<string | null>(null);
   const [readings, setReadings] = useState<ReadingsResponse | null>(null);
   const [readingsLoading, setReadingsLoading] = useState(false);
   const [readingsError, setReadingsError] = useState<string | null>(null);
@@ -825,34 +392,30 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
   useEffect(() => {
     let stale = false;
 
-    setSeriesLoading(true);
-    setSeriesError(null);
+    setRangeLoading(true);
+    setRangeError(null);
 
-    fetchSeries(spec.key, range)
-      .then((nextSeries) => {
-        if (stale) {
-          return;
+    loadRange(spec, range)
+      .then((data) => {
+        if (!stale) {
+          setLoaded({ range, data });
         }
-
-        setDisplayedSeries({ range, response: nextSeries });
       })
       .catch((error: unknown) => {
-        if (stale) {
-          return;
+        if (!stale) {
+          setRangeError(error instanceof Error ? error.message : "Unable to load this range.");
         }
-
-        setSeriesError(error instanceof Error ? error.message : "Unable to load series.");
       })
       .finally(() => {
         if (!stale) {
-          setSeriesLoading(false);
+          setRangeLoading(false);
         }
       });
 
     return () => {
       stale = true;
     };
-  }, [range, spec.key]);
+  }, [range, spec]);
 
   useEffect(() => {
     let stale = false;
@@ -871,19 +434,15 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
 
     fetchReadings(spec.key, dashboardDate)
       .then((nextReadings) => {
-        if (stale) {
-          return;
+        if (!stale) {
+          setReadings(nextReadings);
         }
-
-        setReadings(nextReadings);
       })
       .catch((error: unknown) => {
-        if (stale) {
-          return;
+        if (!stale) {
+          setReadings(null);
+          setReadingsError(error instanceof Error ? error.message : "Unable to load readings.");
         }
-
-        setReadings(null);
-        setReadingsError(error instanceof Error ? error.message : "Unable to load readings.");
       })
       .finally(() => {
         if (!stale) {
@@ -896,17 +455,24 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
     };
   }, [dashboardDate, shouldFetchReadings, spec.key]);
 
-  const headlineMeta = useMemo(() => {
-    const unit = metricUnit(metric, spec);
-    return `${primaryValue}${unit ? ` ${unit}` : ""}`;
-  }, [metric, primaryValue, spec]);
-  const chartStatusMessage =
-    displayedSeries && seriesLoading
-      ? `Loading ${range}.`
-      : displayedSeries && seriesError
-        ? seriesError
-        : null;
-  const placeholderMessage = seriesError ?? "Loading range.";
+  const view = useMemo(
+    () =>
+      loaded
+        ? buildRangeView({
+            range: loaded.range,
+            endDay: dashboardDate,
+            data: loaded.data,
+            agg: spec.agg,
+            format: rangeFormat(spec),
+            unit: metricUnit(metric, spec),
+          })
+        : null,
+    [dashboardDate, loaded, metric, spec],
+  );
+  const runs = loaded?.data.kind === "runs" ? loaded.data.runs : null;
+  const headlineMeta = withUnit(primaryValue, metricUnit(metric, spec));
+  const rangeView = shownRangeView(view, range, rangeError !== null);
+  const statusMessage = loaded && rangeLoading ? `Loading ${range}.` : loaded && rangeError ? rangeError : null;
 
   return (
     <div
@@ -930,19 +496,13 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
             <h2>{label}</h2>
             <p className="metric-modal__headline-meta">{headlineMeta}</p>
           </div>
-          <button
-            aria-label="Close"
-            className="metric-modal__close"
-            onClick={onClose}
-            ref={closeButtonRef}
-            type="button"
-          >
+          <button aria-label="Close" className="metric-modal__close" onClick={onClose} ref={closeButtonRef} type="button">
             <span aria-hidden="true">×</span>
           </button>
         </header>
 
         <div className="metric-modal__range-tabs" role="tablist" aria-label={`${label} range`}>
-          {RANGE_OPTIONS.map((option) => (
+          {RANGE_KEYS.map((option) => (
             <button
               aria-selected={range === option}
               className="metric-modal__range-tab"
@@ -960,22 +520,17 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
           ))}
         </div>
 
-        {displayedSeries ? (
-          <MetricTrendChart
-            isBusy={seriesLoading}
+        {rangeView ? (
+          <RangePanel
+            band={spec.key === "hrv" && showsBaselineBand(rangeView.range) ? hrvBand(metric, readings?.factors) : undefined}
+            isBusy={rangeLoading}
             metric={metric}
-            range={displayedSeries.range}
-            series={displayedSeries.response}
             spec={spec}
-            statusMessage={chartStatusMessage}
+            statusMessage={statusMessage}
+            view={rangeView}
           />
         ) : (
-          <MetricTrendPlaceholder
-            isBusy={seriesLoading}
-            message={placeholderMessage}
-            range={range}
-            spec={spec}
-          />
+          <RangePlaceholder isBusy={rangeLoading} message={rangeError ?? "Loading range."} range={range} spec={spec} />
         )}
 
         <MetricDetailPanel
@@ -983,6 +538,7 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
           readings={readings}
           readingsError={readingsError}
           readingsLoading={readingsLoading}
+          runs={runs}
           spec={spec}
         />
       </section>

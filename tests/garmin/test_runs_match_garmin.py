@@ -165,3 +165,23 @@ def test_backfill_stores_runs_even_when_garmin_asks_for_a_cooldown(tmp_path: Pat
 
     assert outcome.errors[-1].startswith("rate_limited")
     assert run_ids(store, date(2026, 12, 1), date(2026, 12, 1)) == {"1"}
+
+
+def test_a_run_garmin_sent_without_a_duration_keeps_past_bars_on_run_days(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    no_duration = activity(3, "2026-12-02 07:00:00", 8.0)
+    del no_duration["duration"]
+    garmin = GarminRuns(
+        [
+            activity(1, "2026-11-30 07:00:00", 5.0),
+            no_duration,
+            activity(2, "2026-12-03 07:00:00", 5.0),
+        ]
+    )
+
+    backfill(garmin, store, days=28, tz=TZ, today=date(2026, 12, 10))
+
+    assert day_bars(store, date(2026, 11, 30), date(2026, 12, 6)) == {
+        date(2026, 11, 30): 5.0,
+        date(2026, 12, 3): 5.0,
+    }

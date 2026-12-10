@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, fields, is_dataclass
 from typing import Any, Literal
 
 TrendAgg = Literal["last", "sum"]
+TrendSource = Literal["snapshots", "runs"]
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,7 @@ class MetricSpec:
     trend_field: str
     agg: TrendAgg
     has_readings: bool
+    trend_source: TrendSource = "snapshots"
 
 
 @dataclass(frozen=True)
@@ -129,7 +131,7 @@ _METRICS = (
         "last",
         False,
     ),
-    MetricSpec("running", "Running", "km", RunningValue, "km", "last", False),
+    MetricSpec("running", "Running", "km", RunningValue, "km", "sum", False, "runs"),
 )
 
 REGISTRY: dict[str, MetricSpec] = {metric.key: metric for metric in _METRICS}

@@ -49,10 +49,16 @@ def test_metric_registry_declares_all_supported_metrics_once() -> None:
         assert metric.value_type.__dataclass_params__.frozen is True
 
 
-def test_only_steps_use_sum_trend_aggregation() -> None:
+def test_only_steps_and_running_use_sum_trend_aggregation() -> None:
     sum_metrics = {metric.key for metric in all_metrics() if metric.agg == "sum"}
 
-    assert sum_metrics == {"steps"}
+    assert sum_metrics == {"steps", "running"}
+
+
+def test_only_running_trends_come_from_stored_runs() -> None:
+    run_metrics = {metric.key for metric in all_metrics() if metric.trend_source == "runs"}
+
+    assert run_metrics == {"running"}
 
 
 def test_get_metric_raises_value_error_for_unknown_key() -> None:

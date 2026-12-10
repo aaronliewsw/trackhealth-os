@@ -2,7 +2,7 @@ import sqlite3
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 import pytest
 
@@ -87,6 +87,8 @@ class FakeStore:
         agg: str | None = None,
     ) -> list[SeriesPoint]:
         active_agg = resolve_metric_agg(metric, agg)
+        if get_metric(metric).trend_source == "runs":
+            return self._run_distance_series(start, end, bucket)
         grouped: dict[date, list[float]] = {}
         for on, snapshot in sorted(self.snapshots.items()):
             if start <= on <= end and metric in snapshot.values:
@@ -104,6 +106,13 @@ class FakeStore:
             SeriesPoint(at=at, value=sum(values) if active_agg == "sum" else values[-1])
             for at, values in sorted(grouped.items())
         ]
+
+    def _run_distance_series(self, start: date, end: date, bucket: Bucket) -> list[SeriesPoint]:
+        km_by_bucket = {bucket.start_of(on): 0.0 for on in self.snapshots if start <= on <= end}
+        for run in self.runs(start, end):
+            at = bucket.start_of(run.started_at.date())
+            km_by_bucket[at] = km_by_bucket.get(at, 0.0) + run.distance_km
+        return [SeriesPoint(at=at, value=round(km, 3)) for at, km in sorted(km_by_bucket.items())]
 
     def readings(self, metric: str, on: date) -> list[Reading]:
         return [
@@ -190,7 +199,21 @@ def test_store_series_uses_metric_default_aggregation_when_bucketed(store: Store
         ]
     ]
 
-    store.write(SyncBatch(snapshots=snapshots))
+    runs = [
+        Run(
+            activity_id=f"run-{offset}",
+            started_at=datetime.combine(start + timedelta(days=offset), time(7, 0)),
+            distance_km=1.25,
+            duration_s=600,
+            avg_pace_min_per_km=8.0,
+            avg_hr=140,
+            max_hr=160,
+            activity_type="running",
+        )
+        for offset in range(3)
+    ]
+
+    store.write(SyncBatch(snapshots=snapshots, runs=runs))
 
     assert store.series("steps", start, start + timedelta(days=6), bucket=Bucket.WEEK) == [
         SeriesPoint(at=start, value=6_000.0)

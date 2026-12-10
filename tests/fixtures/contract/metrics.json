@@ -68,7 +68,7 @@
       "label": "Running",
       "unit": "km",
       "has_readings": false,
-      "agg": "last"
+      "agg": "sum"
     }
   ]
 }

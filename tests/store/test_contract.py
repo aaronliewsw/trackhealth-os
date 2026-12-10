@@ -54,8 +54,7 @@ class FakeStore:
         for snapshot in batch.snapshots:
             snapshots[snapshot.on] = snapshot
         reading_positions = {
-            (reading.metric, reading.at): index
-            for index, reading in enumerate(metric_readings)
+            (reading.metric, reading.at): index for index, reading in enumerate(metric_readings)
         }
         for reading in batch.readings:
             key = (reading.metric, reading.at)
@@ -141,9 +140,7 @@ class FakeStore:
     def runs(self, start: date, end: date) -> list[Run]:
         start_at = datetime.fromisoformat(f"{start.isoformat()}T00:00:00")
         end_at = datetime.fromisoformat(f"{(end + timedelta(days=1)).isoformat()}T00:00:00")
-        selected = [
-            run for run in self.stored_runs.values() if start_at <= run.started_at < end_at
-        ]
+        selected = [run for run in self.stored_runs.values() if start_at <= run.started_at < end_at]
         return sorted(selected, key=lambda run: (run.started_at, run.activity_id), reverse=True)
 
     def load_token(self) -> str | None:
@@ -470,9 +467,7 @@ def test_store_upserts_readings_by_metric_and_timestamp(store: Store) -> None:
         (
             SyncBatch(
                 snapshots=[],
-                readings=[
-                    Reading(metric="unknown", at=datetime(2026, 6, 30, 1, 5), value=1.0)
-                ],
+                readings=[Reading(metric="unknown", at=datetime(2026, 6, 30, 1, 5), value=1.0)],
             ),
             ValueError,
         ),

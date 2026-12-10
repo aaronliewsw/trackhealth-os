@@ -185,9 +185,7 @@ def test_running_bars_never_claim_zero_for_days_whose_runs_were_not_fetched(
     assert weeks == [("2026-11-16", 10.0), ("2026-12-07", 0.0)]
 
 
-def _client_for(
-    tmp_path: Path, snapshots: list[DailySnapshot], runs: list[Run]
-) -> TestClient:
+def _client_for(tmp_path: Path, snapshots: list[DailySnapshot], runs: list[Run]) -> TestClient:
     store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
     store.write(SyncBatch(snapshots=snapshots, runs=runs))
     app = create_app(

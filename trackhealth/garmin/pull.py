@@ -242,9 +242,7 @@ def backfill(
             vo2_date, vo2_value = vo2
             write_snapshot(vo2_date, {"vo2_max": vo2_value})
 
-        _write_bulk_steps_history(
-            client, store, active_today, written_dates, final_dates, errors
-        )
+        _write_bulk_steps_history(client, store, active_today, written_dates, final_dates, errors)
     except GarminRateLimitCooldown as exc:
         return stop_for_cooldown(exc)
 

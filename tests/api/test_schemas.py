@@ -60,6 +60,5 @@ def test_metrics_fixture_validates_against_registry() -> None:
         (metric.key, metric.label, metric.unit, metric.has_readings, metric.agg)
         for metric in response.metrics
     ] == [
-        (spec.key, spec.label, spec.unit, spec.has_readings, spec.agg)
-        for spec in REGISTRY.values()
+        (spec.key, spec.label, spec.unit, spec.has_readings, spec.agg) for spec in REGISTRY.values()
     ]

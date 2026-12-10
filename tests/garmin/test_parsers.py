@@ -73,9 +73,7 @@ def test_each_parser_maps_recorded_responses_to_typed_metric_values() -> None:
         charged=51,
         drained=17,
     )
-    assert parse_vo2max(load_fixture("max_metrics_2026-06-28.json")[0]) == Vo2MaxValue(
-        value=49.2
-    )
+    assert parse_vo2max(load_fixture("max_metrics_2026-06-28.json")[0]) == Vo2MaxValue(value=49.2)
     assert parse_fitness_age(load_fixture("fitness_age.json")) == FitnessAgeValue(
         fitness_age=34.5,
         chronological_age=38,

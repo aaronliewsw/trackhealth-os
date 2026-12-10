@@ -252,9 +252,7 @@ def test_resume_does_not_treat_embedded_401_digits_as_expired_session(
 ) -> None:
     path_exceptions: dict[str, BaseException] = {}
     fake_garmin = install_fake_garmin(monkeypatch, path_exceptions=path_exceptions)
-    failure = fake_garmin.connection_error(
-        "trace abc401def sent 14010 bytes to port 14010"
-    )
+    failure = fake_garmin.connection_error("trace abc401def sent 14010 bytes to port 14010")
     path_exceptions[auth.SOCIAL_PROFILE_PATH] = failure
 
     with pytest.raises(fake_garmin.connection_error) as exc_info:

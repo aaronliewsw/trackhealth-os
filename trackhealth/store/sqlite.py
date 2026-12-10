@@ -366,9 +366,7 @@ class SqliteStore:
             )
             """
         )
-        self._connection.execute(
-            "CREATE INDEX IF NOT EXISTS runs_started_at ON runs(started_at)"
-        )
+        self._connection.execute("CREATE INDEX IF NOT EXISTS runs_started_at ON runs(started_at)")
         self._connection.execute(
             "CREATE TABLE IF NOT EXISTS final_days (date TEXT NOT NULL PRIMARY KEY)"
         )

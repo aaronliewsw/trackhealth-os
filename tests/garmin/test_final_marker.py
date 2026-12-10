@@ -147,3 +147,13 @@ def test_backfill_bulk_history_never_erases_a_final_day(tmp_path: Path) -> None:
         SeriesPoint(at=date(2026, 6, 27), value=12000.0)
     ]
 
+
+def test_a_day_without_stress_yet_stays_open_until_stress_arrives(tmp_path: Path) -> None:
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    pull(DailyStatsClient({"2026-06-29": {"totalSteps": 10000}}), store, now=at(1, 7, 9), tz=TZ)
+
+    pull(DailyStatsClient({"2026-06-29": steps(10000, 22)}), store, now=at(1, 7, 12), tz=TZ)
+
+    assert store.series("stress", date(2026, 6, 29), date(2026, 6, 29)) == [
+        SeriesPoint(at=date(2026, 6, 29), value=22.0)
+    ]

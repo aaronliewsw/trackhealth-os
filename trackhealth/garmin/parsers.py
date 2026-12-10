@@ -11,7 +11,6 @@ from trackhealth.metrics.registry import (
     FitnessAgeValue,
     HrvValue,
     RestingHrValue,
-    RunningValue,
     SleepValue,
     StepsValue,
     StressValue,
@@ -194,26 +193,6 @@ def is_running_activity(activity: Mapping[str, Any]) -> bool:
     if not type_key:
         return True
     return "running" in str(type_key).lower()
-
-
-def parse_running_week(raw: Any, week_start: str, week_end: str) -> RunningValue:
-    total_meters = 0.0
-    runs = 0
-    activities = raw if isinstance(raw, list) else []
-    for activity in activities:
-        if not isinstance(activity, Mapping) or not is_running_activity(activity):
-            continue
-        distance = to_number(activity.get("distance"))
-        if distance is None:
-            continue
-        total_meters += distance
-        runs += 1
-    return RunningValue(
-        week_start=week_start,
-        week_end=week_end,
-        km=round(total_meters / 1000, 1),
-        runs=runs,
-    )
 
 
 def _pace_min_per_km(duration_s: int, distance_km: float) -> float | None:

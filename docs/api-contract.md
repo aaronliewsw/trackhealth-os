@@ -155,6 +155,10 @@ Response:
 }
 ```
 
+`state` is `error` when the last run stored no data, and `last_success_at` then keeps the time of the last run that did.
+A run that stored some data stays `idle` and lists the failed calls in `error`.
+`POST /api/sync` and `POST /api/backfill` return the same `state` and `error` for their own run.
+
 ## GET /api/connection
 
 Query params: none.

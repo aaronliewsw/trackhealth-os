@@ -87,6 +87,7 @@ class SyncEngine:
         self._state = "idle"
         self._auth_expired = False
         self._last_success_at: datetime | None = None
+        self._last_error: str | None = None
         self._next_scheduled_at: datetime | None = None
 
     def trigger_sync(self, trigger: str = "manual") -> SyncOutcome:
@@ -111,6 +112,7 @@ class SyncEngine:
                     self._inflight = None
                 if isinstance(exc, Exception):
                     self._state = "error"
+                    self._last_error = _short_error(exc)
             future.set_exception(exc)
             raise
 
@@ -154,6 +156,7 @@ class SyncEngine:
                 "state": self._state,
                 "last_success_at": self._last_success_at,
                 "next_scheduled_at": self._next_scheduled_at,
+                "error": self._last_error,
             }
 
     def freshness(self) -> dict[str, object]:
@@ -184,6 +187,7 @@ class SyncEngine:
         with self._lock:
             self._auth_expired = False
             self._last_success_at = None
+            self._last_error = None
             if self._state != "syncing":
                 self._state = "idle"
 
@@ -216,6 +220,7 @@ class SyncEngine:
                 with self._lock:
                     self._state = "idle"
                     self._last_success_at = None
+                    self._last_error = None
                 return SyncOutcome(state="not_connected", errors=[], last_success_at=None)
 
             client = self._resume(token)
@@ -232,6 +237,7 @@ class SyncEngine:
                 if self._store.load_token() == token:
                     self._auth_expired = True
                 self._state = "error"
+                self._last_error = str(exc)
                 last_success_at = self._last_success_at
             return SyncOutcome(
                 state="error",
@@ -241,6 +247,7 @@ class SyncEngine:
         except Exception as exc:
             with self._lock:
                 self._state = "error"
+                self._last_error = _short_error(exc)
                 last_success_at = self._last_success_at
             return SyncOutcome(
                 state="error",
@@ -248,12 +255,21 @@ class SyncEngine:
                 last_success_at=last_success_at,
             )
 
+        pull_errors = list(getattr(pull_outcome, "errors", ()))
+        errors = pull_errors + token_notes
+        if pull_errors and not _fetched_data(getattr(pull_outcome, "batch", None)):
+            with self._lock:
+                self._state = "error"
+                self._last_error = "; ".join(errors)
+                last_success_at = self._last_success_at
+            return SyncOutcome(state="error", errors=errors, last_success_at=last_success_at)
+
         last_success_at = datetime.now(UTC)
-        errors = list(getattr(pull_outcome, "errors", ())) + token_notes
         with self._lock:
             self._auth_expired = False
             self._state = "idle"
             self._last_success_at = last_success_at
+            self._last_error = "; ".join(errors) or None
         return SyncOutcome(state="idle", errors=errors, last_success_at=last_success_at)
 
     def _run_backfill_sync(self, *, days: int) -> BackfillSyncOutcome:
@@ -298,9 +314,20 @@ class SyncEngine:
                 last_success_at=last_success_at,
             )
 
-        last_success_at = datetime.now(UTC)
-        errors = list(getattr(backfill_outcome, "errors", ())) + token_notes
+        backfill_errors = list(getattr(backfill_outcome, "errors", ()))
+        errors = backfill_errors + token_notes
         days_written = int(getattr(backfill_outcome, "days_written", 0))
+        if backfill_errors and days_written == 0:
+            with self._lock:
+                last_success_at = self._last_success_at
+            return BackfillSyncOutcome(
+                state="error",
+                days_written=0,
+                errors=errors,
+                last_success_at=last_success_at,
+            )
+
+        last_success_at = datetime.now(UTC)
         with self._lock:
             self._auth_expired = False
             self._last_success_at = last_success_at
@@ -310,6 +337,10 @@ class SyncEngine:
             errors=errors,
             last_success_at=last_success_at,
         )
+
+
+def _fetched_data(batch: SyncBatch | None) -> bool:
+    return batch is None or bool(batch.snapshots or batch.readings or batch.runs)
 
 
 def _short_error(exc: BaseException) -> str:

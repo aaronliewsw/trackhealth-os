@@ -25,7 +25,7 @@ from trackhealth.garmin.parsers import (
     parse_training_readiness,
     parse_vo2max,
 )
-from trackhealth.metrics.registry import RunningValue, StepsValue, Vo2MaxValue
+from trackhealth.metrics.registry import RunningValue, StepsValue, StressValue, Vo2MaxValue
 from trackhealth.store.interface import DailySnapshot, Reading, Run, Store, SyncBatch
 
 T = TypeVar("T")
@@ -114,12 +114,7 @@ def backfill(
     def write_snapshot(on: date, values: dict[str, object]) -> None:
         if not values:
             return
-        steps = values.get("steps")
-        is_final = (
-            _can_be_final(on, active_today)
-            and isinstance(steps, StepsValue)
-            and steps.total is not None
-        )
+        is_final = _can_be_final(on, active_today) and _has_final_values(values)
         store.write(
             SyncBatch(
                 snapshots=[DailySnapshot(on=on, values=values)],
@@ -309,14 +304,14 @@ def build_sync_batch(
         )
         if final_steps is not None and final_steps.total is not None:
             final_values["steps"] = final_steps
-            if _can_be_final(day, active_now.date()):
-                finalized.append(day)
 
         final_stress = safe_metric(
             f"stress ({label})", errors, lambda cdate=cdate: parse_stress(stats_for(cdate))
         )
         if final_stress is not None and final_stress.avg is not None:
             final_values["stress"] = final_stress
+        if _can_be_final(day, active_now.date()) and _has_final_values(final_values):
+            finalized.append(day)
         if final_values:
             final_snapshots.append(DailySnapshot(on=day, values=final_values))
 
@@ -390,6 +385,17 @@ def build_sync_batch(
 
 def _can_be_final(day: date, today: date) -> bool:
     return day <= today - timedelta(days=FINAL_AFTER_DAYS)
+
+
+def _has_final_values(values: dict[str, object]) -> bool:
+    steps = values.get("steps")
+    stress = values.get("stress")
+    return (
+        isinstance(steps, StepsValue)
+        and steps.total is not None
+        and isinstance(stress, StressValue)
+        and stress.avg is not None
+    )
 
 
 def _days_to_finalize(today: date, final_days: set[date] | frozenset[date]) -> list[date]:

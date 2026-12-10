@@ -10,6 +10,7 @@ import pytest
 
 from trackhealth.garmin.auth import GarminMfaRequired, GarminRateLimitCooldown, GarminSessionExpired
 from trackhealth.garmin.pull import BackfillOutcome, PullOutcome
+from trackhealth.metrics.registry import StepsValue
 from trackhealth.store.interface import (
     Bucket,
     DailySnapshot,
@@ -249,6 +250,7 @@ def test_status_and_freshness_include_last_success_after_successful_sync() -> No
         "state": "idle",
         "last_success_at": outcome.last_success_at,
         "next_scheduled_at": None,
+        "error": None,
     }
     assert engine.freshness() == status
 
@@ -427,7 +429,10 @@ def test_sync_surfaces_non_fatal_note_when_token_dump_fails() -> None:
     ) -> PullOutcome:
         _ = client, store, tz
         return PullOutcome(
-            batch=SyncBatch(snapshots=[], token=token),
+            batch=SyncBatch(
+                snapshots=[DailySnapshot(on=date(2026, 6, 30), values={"steps": StepsValue(1)})],
+                token=token,
+            ),
             errors=("existing pull note",),
         )
 
@@ -670,7 +675,7 @@ def test_backfill_surfaces_expired_session() -> None:
     assert outcome.errors == [
         "Garmin session expired. Reconnect your Garmin account to resume syncing."
     ]
-    assert engine.status()["state"] == "idle"
+    assert engine.status()["state"] == "error"
     assert engine.connection_state() == "expired"
 
 
@@ -753,7 +758,7 @@ def test_successful_backfill_clears_expired_session_state() -> None:
 
     engine.backfill()
     assert engine.connection_state() == "expired"
-    assert engine.status()["state"] == "idle"
+    assert engine.status()["state"] == "error"
 
     session_expired = False
     outcome = engine.backfill()

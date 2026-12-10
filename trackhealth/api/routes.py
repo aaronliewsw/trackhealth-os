@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal, NoReturn, cast
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
@@ -22,6 +23,7 @@ from trackhealth.api.schemas import (
     StateResponse,
     SyncStatusResponse,
 )
+from trackhealth.config import Settings
 from trackhealth.crypto import MissingEncryptionKey
 from trackhealth.garmin.auth import (
     GarminMfaRequired,
@@ -38,8 +40,8 @@ RangeKey = Literal["1d", "7d", "4w", "1y"]
 _RANGES: dict[RangeKey, tuple[int, Bucket]] = {
     "1d": (1, Bucket.DAY),
     "7d": (7, Bucket.DAY),
-    "4w": (28, Bucket.WEEK),
-    "1y": (365, Bucket.MONTH),
+    "4w": (4, Bucket.WEEK),
+    "1y": (12, Bucket.MONTH),
 }
 
 
@@ -87,7 +89,7 @@ def get_state(request: Request) -> StateResponse:
         _raise_http(exc)
 
     return StateResponse(
-        date=snapshot.on if snapshot is not None else datetime.now(UTC).date(),
+        date=snapshot.on if snapshot is not None else _today(request),
         metrics=metrics,
         freshness=_freshness(engine),
         connection=connection,
@@ -118,14 +120,21 @@ def get_series(
 ) -> SeriesResponse:
     store = _store(request)
     spec = _metric_or_404(metric)
-    days, bucket = _RANGES[range_key]
-    end = _series_end(store)
-    start = end - timedelta(days=days - 1)
-    points = store.series(spec.key, start, end, bucket=bucket, agg=spec.agg)
+    bucket = _RANGES[range_key][1]
+    end = _series_end(request)
+    points = store.series(spec.key, _window_start(range_key, end), end, bucket=bucket, agg=spec.agg)
+    last_complete_day = min(end, _today(request) - timedelta(days=1))
     return SeriesResponse(
         metric=spec.key,
         range=range_key,
-        points=[SeriesPointResponse(at=point.at, value=point.value) for point in points],
+        points=[
+            SeriesPointResponse(
+                at=point.at,
+                value=point.value,
+                complete=bucket.end_of(point.at) <= last_complete_day,
+            )
+            for point in points
+        ],
     )
 
 
@@ -151,10 +160,8 @@ def get_runs(
     range_key: Annotated[RangeKey, Query(alias="range")],
 ) -> RunsResponse:
     store = _store(request)
-    days = _RANGES[range_key][0]
-    end = _series_end(store)
-    start = end - timedelta(days=days - 1)
-    return RunsResponse(range=range_key, runs=store.runs(start, end))
+    end = _series_end(request)
+    return RunsResponse(range=range_key, runs=store.runs(_window_start(range_key, end), end))
 
 
 @router.post("/sync", response_model=SyncStatusResponse)
@@ -233,11 +240,24 @@ def _metric_or_404(metric: str):
         raise HTTPException(status_code=404, detail=f"Unknown metric: {metric}") from exc
 
 
-def _series_end(store: Store) -> date:
-    snapshot = store.latest_snapshot()
+def _series_end(request: Request) -> date:
+    snapshot = _store(request).latest_snapshot()
     if snapshot is not None:
         return snapshot.on
-    return datetime.now(UTC).date()
+    return _today(request)
+
+
+def _window_start(range_key: RangeKey, end: date) -> date:
+    count, bucket = _RANGES[range_key]
+    start = bucket.start_of(end)
+    for _ in range(count - 1):
+        start = bucket.start_of(start - timedelta(days=1))
+    return start
+
+
+def _today(request: Request) -> date:
+    settings = cast(Settings, request.app.state.settings)
+    return datetime.now(ZoneInfo(settings.tz)).date()
 
 
 def _freshness(engine: SyncEngine) -> Freshness:

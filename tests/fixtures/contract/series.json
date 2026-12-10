@@ -4,27 +4,33 @@
   "points": [
     {
       "at": "2026-01-01",
-      "value": 245000.0
+      "value": 245000.0,
+      "complete": true
     },
     {
       "at": "2026-02-01",
-      "value": 221500.0
+      "value": 221500.0,
+      "complete": true
     },
     {
       "at": "2026-03-01",
-      "value": 263250.0
+      "value": 263250.0,
+      "complete": true
     },
     {
       "at": "2026-04-01",
-      "value": 238812.0
+      "value": 238812.0,
+      "complete": true
     },
     {
       "at": "2026-05-01",
-      "value": 254100.0
+      "value": 254100.0,
+      "complete": true
     },
     {
       "at": "2026-06-01",
-      "value": 249350.0
+      "value": 249350.0,
+      "complete": true
     }
   ]
 }

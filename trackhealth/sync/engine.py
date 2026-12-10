@@ -82,11 +82,13 @@ class SyncEngine:
         self._run_backfill = run_backfill
         self._tz = tz
         self._lock = threading.Lock()
+        self._garmin_lock = threading.Lock()
         self._inflight: Future[SyncOutcome] | None = None
         self._backfill_inflight: Future[BackfillSyncOutcome] | None = None
         self._state = "idle"
         self._auth_expired = False
         self._last_success_at: datetime | None = None
+        self._last_error: str | None = None
         self._next_scheduled_at: datetime | None = None
 
     def trigger_sync(self, trigger: str = "manual") -> SyncOutcome:
@@ -104,13 +106,15 @@ class SyncEngine:
             return future.result()
 
         try:
-            outcome = self._run_sync(trigger)
+            with self._garmin_lock:
+                outcome = self._run_sync(trigger)
         except BaseException as exc:
             with self._lock:
                 if self._inflight is future:
                     self._inflight = None
                 if isinstance(exc, Exception):
                     self._state = "error"
+                    self._last_error = _short_error(exc)
             future.set_exception(exc)
             raise
 
@@ -134,7 +138,8 @@ class SyncEngine:
             return future.result()
 
         try:
-            outcome = self._run_backfill_sync(days=days)
+            with self._garmin_lock:
+                outcome = self._run_backfill_sync(days=days)
         except BaseException as exc:
             with self._lock:
                 if self._backfill_inflight is future:
@@ -154,6 +159,7 @@ class SyncEngine:
                 "state": self._state,
                 "last_success_at": self._last_success_at,
                 "next_scheduled_at": self._next_scheduled_at,
+                "error": self._last_error,
             }
 
     def freshness(self) -> dict[str, object]:
@@ -184,6 +190,7 @@ class SyncEngine:
         with self._lock:
             self._auth_expired = False
             self._last_success_at = None
+            self._last_error = None
             if self._state != "syncing":
                 self._state = "idle"
 
@@ -201,12 +208,27 @@ class SyncEngine:
             dumped = auth.dump_token(client)
         except Exception:
             return [_TOKEN_PERSISTENCE_NOTE]
+        return self._save_rotated_token(dumped, previous)
+
+    def _save_rotated_token(self, dumped: str | None, previous: str) -> list[str]:
         if dumped and dumped != previous:
             try:
                 self._store.write(SyncBatch(snapshots=[], token=dumped))
             except Exception:
                 return [_TOKEN_PERSISTENCE_NOTE]
         return []
+
+    def _record_backfill_status(self, state: str, error: str | None) -> None:
+        if self._inflight is None:
+            self._state = state
+            self._last_error = error
+
+    def _resume_keeping_token(self, token: str) -> Any:
+        try:
+            return self._resume(token)
+        except GarminRateLimitCooldown as exc:
+            self._save_rotated_token(exc.token, token)
+            raise
 
     def _run_sync(self, trigger: str) -> SyncOutcome:
         _ = trigger
@@ -216,9 +238,10 @@ class SyncEngine:
                 with self._lock:
                     self._state = "idle"
                     self._last_success_at = None
+                    self._last_error = None
                 return SyncOutcome(state="not_connected", errors=[], last_success_at=None)
 
-            client = self._resume(token)
+            client = self._resume_keeping_token(token)
             try:
                 pull_outcome = self._run_pull(client, self._store, token=token, tz=self._tz)
             except GarminRateLimitCooldown:
@@ -232,6 +255,7 @@ class SyncEngine:
                 if self._store.load_token() == token:
                     self._auth_expired = True
                 self._state = "error"
+                self._last_error = str(exc)
                 last_success_at = self._last_success_at
             return SyncOutcome(
                 state="error",
@@ -241,6 +265,7 @@ class SyncEngine:
         except Exception as exc:
             with self._lock:
                 self._state = "error"
+                self._last_error = _short_error(exc)
                 last_success_at = self._last_success_at
             return SyncOutcome(
                 state="error",
@@ -248,12 +273,21 @@ class SyncEngine:
                 last_success_at=last_success_at,
             )
 
+        pull_errors = list(getattr(pull_outcome, "errors", ()))
+        errors = pull_errors + token_notes
+        if pull_errors and not _fetched_data(getattr(pull_outcome, "batch", None)):
+            with self._lock:
+                self._state = "error"
+                self._last_error = "; ".join(errors)
+                last_success_at = self._last_success_at
+            return SyncOutcome(state="error", errors=errors, last_success_at=last_success_at)
+
         last_success_at = datetime.now(UTC)
-        errors = list(getattr(pull_outcome, "errors", ())) + token_notes
         with self._lock:
             self._auth_expired = False
             self._state = "idle"
             self._last_success_at = last_success_at
+            self._last_error = "; ".join(errors) or None
         return SyncOutcome(state="idle", errors=errors, last_success_at=last_success_at)
 
     def _run_backfill_sync(self, *, days: int) -> BackfillSyncOutcome:
@@ -267,7 +301,7 @@ class SyncEngine:
                     last_success_at=None,
                 )
 
-            client = self._resume(token)
+            client = self._resume_keeping_token(token)
             backfill_outcome = self._run_backfill(
                 client,
                 self._store,
@@ -281,6 +315,7 @@ class SyncEngine:
             with self._lock:
                 if self._store.load_token() == token:
                     self._auth_expired = True
+                self._record_backfill_status("error", str(exc))
                 last_success_at = self._last_success_at
             return BackfillSyncOutcome(
                 state="error",
@@ -290,6 +325,7 @@ class SyncEngine:
             )
         except Exception as exc:
             with self._lock:
+                self._record_backfill_status("error", _short_error(exc))
                 last_success_at = self._last_success_at
             return BackfillSyncOutcome(
                 state="error",
@@ -298,18 +334,36 @@ class SyncEngine:
                 last_success_at=last_success_at,
             )
 
-        last_success_at = datetime.now(UTC)
-        errors = list(getattr(backfill_outcome, "errors", ())) + token_notes
+        backfill_errors = list(getattr(backfill_outcome, "errors", ()))
+        errors = backfill_errors + token_notes
         days_written = int(getattr(backfill_outcome, "days_written", 0))
+        stored_runs = int(getattr(backfill_outcome, "runs_written", 0))
+        if backfill_errors and days_written == 0 and stored_runs == 0:
+            with self._lock:
+                self._record_backfill_status("error", "; ".join(errors))
+                last_success_at = self._last_success_at
+            return BackfillSyncOutcome(
+                state="error",
+                days_written=0,
+                errors=errors,
+                last_success_at=last_success_at,
+            )
+
+        last_success_at = datetime.now(UTC)
         with self._lock:
             self._auth_expired = False
             self._last_success_at = last_success_at
+            self._record_backfill_status("idle", "; ".join(errors) or None)
         return BackfillSyncOutcome(
             state="idle",
             days_written=days_written,
             errors=errors,
             last_success_at=last_success_at,
         )
+
+
+def _fetched_data(batch: SyncBatch | None) -> bool:
+    return batch is None or bool(batch.snapshots or batch.readings or batch.runs)
 
 
 def _short_error(exc: BaseException) -> str:

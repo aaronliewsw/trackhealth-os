@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { axisLabels, formatNumber, formatTicks, withUnit, type NumberFormat, type SlotLabel } from "../data/format";
-import { isIsolated, lineSegments } from "../data/chartGeometry";
+import { isIsolated, lineSegments, soFarLabelIndexes } from "../data/chartGeometry";
 import { niceTicks } from "../data/timeline";
 
 export interface ChartPoint {
@@ -95,7 +95,7 @@ export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", 
           (value): value is number => typeof value === "number",
         );
   const highlightTop = highlight === null ? 0 : Math.max(highlight.value, ...highlightNeighbours);
-  const highlightPartial = highlight !== null && points[highlight.index].complete === false;
+  const highlightPartial = kind === "column" && highlight !== null && points[highlight.index].complete === false;
   const lineClass = tone === "positive" ? "metric-chart__line metric-chart__line--positive" : "metric-chart__line";
 
   return (
@@ -167,6 +167,20 @@ export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", 
           {kind === "column" ? (
             <line className="metric-chart__axis-line" x1={PAD.left} x2={width - PAD.right} y1={plotBottom} y2={plotBottom} />
           ) : null}
+
+          {kind === "column"
+            ? soFarLabelIndexes(points, highlight?.index ?? null).map((index) => (
+                <text
+                  className="metric-chart__so-far-label"
+                  key={`so-far-${points[index].key}`}
+                  textAnchor="middle"
+                  x={x(index)}
+                  y={y(points[index].value ?? 0) - 8}
+                >
+                  so far
+                </text>
+              ))
+            : null}
 
           {highlight ? (
             <g>

@@ -178,7 +178,7 @@ class SqliteStore:
                 numeric_value = metric_numeric_value(metric, value)
                 if numeric_value is None:
                     continue
-                grouped.setdefault(_bucket_start(on, bucket), []).append(numeric_value)
+                grouped.setdefault(bucket.start_of(on), []).append(numeric_value)
 
             return [
                 SeriesPoint(at=at, value=sum(values) if active_agg == "sum" else values[-1])
@@ -327,11 +327,3 @@ def _run_from_row(row: sqlite3.Row) -> Run:
         elevation_gain_m=_optional_float(row["elevation_gain_m"]),
         avg_cadence=_optional_int(row["avg_cadence"]),
     )
-
-
-def _bucket_start(on: date, bucket: Bucket) -> date:
-    if bucket is Bucket.WEEK:
-        return on - timedelta(days=on.weekday())
-    if bucket is Bucket.MONTH:
-        return date(on.year, on.month, 1)
-    return on

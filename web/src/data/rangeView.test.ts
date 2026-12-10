@@ -29,7 +29,7 @@ describe("buildRangeView", () => {
       unit: "km",
     });
 
-    expect(view.summaryLabel).toBe("Total");
+    expect(view.summaryLabel).toBe("Total so far");
     expect(view.summaryValue).toBe("2.85 km");
     expect(view.caption).toBe("1 run, Dec 4 to Dec 10");
   });
@@ -137,5 +137,48 @@ describe("which range the popup shows", () => {
 
   it("draws the HRV baseline band only where nightly values sit inside it", () => {
     expect(RANGE_KEYS.filter(showsBaselineBand)).toEqual(["7d"]);
+  });
+});
+
+describe("totals that include a period still in progress", () => {
+  const weeks = [
+    { at: "2026-11-16", value: 7000, complete: true },
+    { at: "2026-11-23", value: 7000, complete: true },
+    { at: "2026-11-30", value: 7000, complete: true },
+    { at: "2026-12-07", value: 3000, complete: false },
+  ];
+
+  it("says the 4w step total is so far", () => {
+    const view = buildRangeView({ range: "4w", endDay: "2026-12-09", data: { kind: "series", points: weeks }, agg: "sum", format: "integer", unit: "steps" });
+
+    expect(view.summaryLabel).toBe("Total so far");
+    expect(view.summaryValue).toBe("24,000 steps");
+    expect(view.slots.map((slot) => slot.complete)).toEqual([true, true, true, false]);
+  });
+
+  it("keeps a last-night metric plain even though today's period is open", () => {
+    const view = buildRangeView({
+      range: "1d",
+      endDay: "2026-12-09",
+      data: { kind: "series", points: [{ at: "2026-12-09", value: 79, complete: false }] },
+      agg: "last",
+      format: "integer",
+      unit: "ms",
+    });
+
+    expect(view.summaryLabel).toBe("Wed, Dec 9");
+  });
+
+  it("says today's steps are so far", () => {
+    const view = buildRangeView({
+      range: "1d",
+      endDay: "2026-12-09",
+      data: { kind: "series", points: [{ at: "2026-12-09", value: 4240, complete: false }] },
+      agg: "sum",
+      format: "integer",
+      unit: "steps",
+    });
+
+    expect(view.summaryLabel).toBe("Wed, Dec 9 so far");
   });
 });

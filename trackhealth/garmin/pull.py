@@ -30,6 +30,8 @@ from trackhealth.store.interface import DailySnapshot, Reading, Run, Store, Sync
 
 T = TypeVar("T")
 
+FINALIZE_DAYS = 7
+
 
 class GarminClient(Protocol):
     def get_sleep_data(self, cdate: str) -> dict[str, Any]:
@@ -72,6 +74,7 @@ class PullOutcome:
 class BackfillOutcome:
     days_written: int
     errors: tuple[str, ...]
+    runs_written: int = 0
 
 
 def pull(
@@ -83,7 +86,14 @@ def pull(
     tz: str = "UTC",
 ) -> PullOutcome:
     """Pull Garmin data, write one SyncBatch transaction, and return the outcome."""
-    outcome = build_sync_batch(client, token=token, now=now, tz=tz)
+    latest = store.latest_snapshot()
+    outcome = build_sync_batch(
+        client,
+        token=token,
+        now=now,
+        tz=tz,
+        last_synced_on=latest.on if latest is not None else None,
+    )
     store.write(outcome.batch)
     return outcome
 
@@ -101,6 +111,7 @@ def backfill(
     backfill_dates = [active_today - timedelta(days=offset) for offset in range(max(0, days))]
     errors: list[str] = []
     written_dates: set[date] = set()
+    runs_written = 0
     stats_for = _stats_reader(client)
 
     def write_snapshot(on: date, values: dict[str, object]) -> None:
@@ -111,7 +122,9 @@ def backfill(
 
     def stop_for_cooldown(exc: GarminRateLimitCooldown) -> BackfillOutcome:
         errors.append(f"rate_limited: {short_error(exc)}")
-        return BackfillOutcome(days_written=len(written_dates), errors=tuple(errors))
+        return BackfillOutcome(
+            days_written=len(written_dates), errors=tuple(errors), runs_written=runs_written
+        )
 
     for on in backfill_dates:
         cdate = on.isoformat()
@@ -203,6 +216,7 @@ def backfill(
             parsed_runs = parse_runs(activities)
             if parsed_runs:
                 store.write(SyncBatch(snapshots=[], runs=parsed_runs))
+                runs_written = len(parsed_runs)
 
         vo2 = safe_metric("vo2_max", errors, lambda: latest_vo2max_with_date(client))
         if vo2 is not None:
@@ -213,7 +227,9 @@ def backfill(
     except GarminRateLimitCooldown as exc:
         return stop_for_cooldown(exc)
 
-    return BackfillOutcome(days_written=len(written_dates), errors=tuple(errors))
+    return BackfillOutcome(
+        days_written=len(written_dates), errors=tuple(errors), runs_written=runs_written
+    )
 
 
 def build_sync_batch(
@@ -222,6 +238,7 @@ def build_sync_batch(
     token: str | None = None,
     now: datetime | None = None,
     tz: str = "UTC",
+    last_synced_on: date | None = None,
 ) -> PullOutcome:
     active_now = _active_now(now, tz)
     today = active_now.date().isoformat()
@@ -269,18 +286,24 @@ def build_sync_batch(
     if stress is not None:
         values["stress"] = stress
 
-    yesterday_values: dict[str, object] = {}
-    final_steps = safe_metric(
-        "steps (yesterday)", errors, lambda: parse_steps(stats_for(yesterday))
-    )
-    if final_steps is not None and final_steps.total is not None:
-        yesterday_values["steps"] = final_steps
+    final_snapshots: list[DailySnapshot] = []
+    for day in _days_to_finalize(active_now.date(), last_synced_on):
+        cdate = day.isoformat()
+        label = "yesterday" if cdate == yesterday else cdate
+        final_values: dict[str, object] = {}
+        final_steps = safe_metric(
+            f"steps ({label})", errors, lambda cdate=cdate: parse_steps(stats_for(cdate))
+        )
+        if final_steps is not None and final_steps.total is not None:
+            final_values["steps"] = final_steps
 
-    final_stress = safe_metric(
-        "stress (yesterday)", errors, lambda: parse_stress(stats_for(yesterday))
-    )
-    if final_stress is not None and final_stress.avg is not None:
-        yesterday_values["stress"] = final_stress
+        final_stress = safe_metric(
+            f"stress ({label})", errors, lambda cdate=cdate: parse_stress(stats_for(cdate))
+        )
+        if final_stress is not None and final_stress.avg is not None:
+            final_values["stress"] = final_stress
+        if final_values:
+            final_snapshots.append(DailySnapshot(on=day, values=final_values))
 
     body_battery = safe_metric(
         "body_battery",
@@ -339,12 +362,16 @@ def build_sync_batch(
         values["running"] = running_value
 
     snapshots = [DailySnapshot(on=active_now.date(), values=values)] if values else []
-    if yesterday_values:
-        snapshots.append(
-            DailySnapshot(on=active_now.date() - timedelta(days=1), values=yesterday_values)
-        )
+    snapshots.extend(final_snapshots)
     batch = SyncBatch(snapshots=snapshots, readings=list(_readings()), runs=runs, token=token)
     return PullOutcome(batch=batch, errors=tuple(errors))
+
+
+def _days_to_finalize(today: date, last_synced_on: date | None) -> list[date]:
+    first = today - timedelta(days=1)
+    if last_synced_on is not None:
+        first = min(first, max(last_synced_on, today - timedelta(days=FINALIZE_DAYS)))
+    return [first + timedelta(days=offset) for offset in range((today - first).days)]
 
 
 def _stats_reader(client: GarminClient) -> Callable[[str], dict[str, Any]]:

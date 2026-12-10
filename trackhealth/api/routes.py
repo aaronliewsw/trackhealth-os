@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal, NoReturn, cast
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
@@ -22,6 +23,7 @@ from trackhealth.api.schemas import (
     StateResponse,
     SyncStatusResponse,
 )
+from trackhealth.config import Settings
 from trackhealth.crypto import MissingEncryptionKey
 from trackhealth.garmin.auth import (
     GarminMfaRequired,
@@ -87,7 +89,7 @@ def get_state(request: Request) -> StateResponse:
         _raise_http(exc)
 
     return StateResponse(
-        date=snapshot.on if snapshot is not None else datetime.now(UTC).date(),
+        date=snapshot.on if snapshot is not None else _today(request),
         metrics=metrics,
         freshness=_freshness(engine),
         connection=connection,
@@ -119,7 +121,7 @@ def get_series(
     store = _store(request)
     spec = _metric_or_404(metric)
     days, bucket = _RANGES[range_key]
-    end = _series_end(store)
+    end = _series_end(request)
     start = end - timedelta(days=days - 1)
     points = store.series(spec.key, start, end, bucket=bucket, agg=spec.agg)
     return SeriesResponse(
@@ -152,7 +154,7 @@ def get_runs(
 ) -> RunsResponse:
     store = _store(request)
     days = _RANGES[range_key][0]
-    end = _series_end(store)
+    end = _series_end(request)
     start = end - timedelta(days=days - 1)
     return RunsResponse(range=range_key, runs=store.runs(start, end))
 
@@ -233,11 +235,16 @@ def _metric_or_404(metric: str):
         raise HTTPException(status_code=404, detail=f"Unknown metric: {metric}") from exc
 
 
-def _series_end(store: Store) -> date:
-    snapshot = store.latest_snapshot()
+def _series_end(request: Request) -> date:
+    snapshot = _store(request).latest_snapshot()
     if snapshot is not None:
         return snapshot.on
-    return datetime.now(UTC).date()
+    return _today(request)
+
+
+def _today(request: Request) -> date:
+    settings = cast(Settings, request.app.state.settings)
+    return datetime.now(ZoneInfo(settings.tz)).date()
 
 
 def _freshness(engine: SyncEngine) -> Freshness:

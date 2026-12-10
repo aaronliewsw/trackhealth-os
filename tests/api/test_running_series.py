@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from trackhealth.api.app import create_app
 from trackhealth.config import Settings
-from trackhealth.metrics.registry import RunningValue
+from trackhealth.metrics.registry import RunningValue, StepsValue
 from trackhealth.store.interface import DailySnapshot, Run, SyncBatch
 from trackhealth.store.sqlite import SqliteStore
 
@@ -145,3 +145,41 @@ def test_running_bars_add_up_to_the_runs_in_the_same_range(
         runs_km = _runs_km(client, range_key)
 
     assert sum(value for _, value in bars) == runs_km
+
+
+def test_running_bars_never_claim_zero_for_days_whose_runs_were_not_fetched(
+    tmp_path: Path, freeze_api_clock: Callable[[datetime], None]
+) -> None:
+    freeze_api_clock(KL_1100_ON_DEC_10)
+    history_days = [
+        date(2026, 1, 1) + timedelta(days=offset)
+        for offset in range((LAST_SYNC_DAY - date(2026, 1, 1)).days + 1)
+    ]
+    backfilled_run_days = [
+        on for on in _run_days() if on >= date(2026, 11, 12) and on < date(2026, 11, 23)
+    ]
+    store = SqliteStore(str(tmp_path / "trackhealth.sqlite"))
+    store.write(
+        SyncBatch(
+            snapshots=[
+                DailySnapshot(on=on, values={"steps": StepsValue(total=1000)})
+                for on in history_days
+            ],
+            runs=[_five_km_run(on) for on in backfilled_run_days],
+        )
+    )
+    store.write(SyncBatch(snapshots=[_week_to_date_snapshot(LAST_SYNC_DAY, [])]))
+    app = create_app(
+        settings=Settings(
+            data_dir=tmp_path, tz="Asia/Kuala_Lumpur", web_dist=tmp_path / "missing-web"
+        ),
+        store=store,
+        enable_scheduler=False,
+    )
+
+    with TestClient(app) as client:
+        year = _bars(client, "1y")
+        weeks = _bars(client, "4w")
+
+    assert year == [("2026-11-01", 15.0), ("2026-12-01", 0.0)]
+    assert weeks == [("2026-11-16", 10.0), ("2026-12-07", 0.0)]

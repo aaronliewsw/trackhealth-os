@@ -82,7 +82,6 @@ h3 {
 }
 
 .dashboard-header__meta,
-.section-heading__date,
 .metric-card__value,
 .metric-card__detail,
 .sync-rail strong {
@@ -318,8 +317,18 @@ h3 {
 }
 
 .sync-rail span,
-.sync-rail strong {
+.sync-rail strong,
+.sync-rail small {
   display: block;
+}
+
+.sync-rail small {
+  margin-top: 2px;
+  color: var(--secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  font-feature-settings: "tnum" 1;
+  letter-spacing: 0;
 }
 
 .sync-rail strong {
@@ -334,19 +343,12 @@ h3 {
   padding-top: var(--space-8);
 }
 
-.section-heading {
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding-bottom: var(--space-4);
-  border-bottom: var(--line-hair);
-}
-
-.section-heading__date {
-  margin-bottom: 0;
-  color: var(--secondary);
-  font-size: var(--text-body);
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
 }
 
@@ -597,12 +599,16 @@ h3 {
   border-top: var(--line-hair);
 }
 
-.metric-modal__chart-head,
-.metric-modal__detail-head {
+.metric-modal__chart-head {
   display: flex;
   align-items: end;
   justify-content: space-between;
   gap: var(--space-4);
+}
+
+.metric-modal__detail-head {
+  display: grid;
+  justify-items: start;
 }
 
 .metric-modal__chart-head strong,
@@ -939,31 +945,38 @@ h3 {
   }
 
   .sync-rail {
-    grid-template-columns: 1fr;
     width: 100%;
   }
 
-  .sync-rail div,
-  .sync-rail div:first-child {
-    border-left: 0;
-    border-top: var(--line-hair);
+  .sync-rail div {
+    padding: var(--space-3);
   }
 
-  .sync-rail div:first-child {
-    border-top: 0;
-  }
-
-  .section-heading {
-    align-items: start;
-    flex-direction: column;
+  .metrics-section {
+    padding-top: var(--space-5);
   }
 
   .metrics-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    padding-top: 0;
   }
 
   .metric-card {
-    min-height: 152px;
+    min-height: 0;
+    gap: var(--space-4);
+    padding: var(--space-3);
+  }
+
+  .metric-card__top {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .metric-card__value {
+    flex-wrap: wrap;
+    column-gap: var(--space-1);
+    font-size: var(--text-lg);
   }
 
   .metric-modal__scrim {
@@ -976,8 +989,7 @@ h3 {
     padding: var(--space-4);
   }
 
-  .metric-modal__chart-head,
-  .metric-modal__detail-head {
+  .metric-modal__chart-head {
     align-items: start;
     flex-direction: column;
   }

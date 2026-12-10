@@ -88,6 +88,13 @@ export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", 
     points.map((point) => point.label),
     stride,
   );
+  const highlightNeighbours =
+    highlight === null || kind === "column"
+      ? []
+      : [points[highlight.index - 1]?.value, points[highlight.index + 1]?.value].filter(
+          (value): value is number => typeof value === "number",
+        );
+  const highlightTop = highlight === null ? 0 : Math.max(highlight.value, ...highlightNeighbours);
   const highlightPartial = kind === "column" && highlight !== null && points[highlight.index].complete === false;
   const lineClass = tone === "positive" ? "metric-chart__line metric-chart__line--positive" : "metric-chart__line";
 
@@ -182,7 +189,7 @@ export function Chart({ ariaLabel, kind, points, format, unit, tone = "accent", 
                 className="metric-chart__value-label"
                 textAnchor={x(highlight.index) > width - PAD.right - 48 ? "end" : x(highlight.index) < PAD.left + 48 ? "start" : "middle"}
                 x={x(highlight.index)}
-                y={y(highlight.value) - 10}
+                y={y(highlightTop) - 10}
               >
                 {withUnit(formatNumber(highlight.value, format), unit)}
                 {highlightPartial ? " so far" : ""}

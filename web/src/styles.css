@@ -592,12 +592,16 @@ h3 {
   border-top: var(--line-hair);
 }
 
-.metric-modal__chart-head,
-.metric-modal__detail-head {
+.metric-modal__chart-head {
   display: flex;
   align-items: end;
   justify-content: space-between;
   gap: var(--space-4);
+}
+
+.metric-modal__detail-head {
+  display: grid;
+  justify-items: start;
 }
 
 .metric-modal__chart-head strong,
@@ -971,8 +975,7 @@ h3 {
     padding: var(--space-4);
   }
 
-  .metric-modal__chart-head,
-  .metric-modal__detail-head {
+  .metric-modal__chart-head {
     align-items: start;
     flex-direction: column;
   }

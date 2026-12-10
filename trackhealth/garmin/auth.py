@@ -77,20 +77,22 @@ def resume(token: str) -> Any:
     _raise_if_cooling_down()
     Garmin, auth_error, connection_error, too_many_requests = _garmin_imports()
     client = Garmin()
+    loaded = None
     try:
         _load_token(client, token)
+        loaded = client
         _load_profile_and_settings(client)
     except too_many_requests as exc:
-        raise _with_refreshed_token(_record_429(), client) from exc
+        raise _with_refreshed_token(_record_429(), loaded) from exc
     except (auth_error, connection_error) as exc:
         if _error_mentions_429(exc):
-            raise _with_refreshed_token(_record_429(), client) from exc
+            raise _with_refreshed_token(_record_429(), loaded) from exc
         if _error_mentions_auth_expiry(exc):
-            raise _with_refreshed_token(GarminSessionExpired(), client) from exc
-        _with_refreshed_token(exc, client)
+            raise _with_refreshed_token(GarminSessionExpired(), loaded) from exc
+        _with_refreshed_token(exc, loaded)
         raise
     except Exception as exc:
-        _with_refreshed_token(exc, client)
+        _with_refreshed_token(exc, loaded)
         raise
     return client
 
@@ -151,9 +153,9 @@ def _record_429() -> GarminRateLimitCooldown:
     return GarminRateLimitCooldown(COOLDOWN_SECONDS)
 
 
-def _with_refreshed_token(exc: Exception, client: Any) -> Exception:
+def _with_refreshed_token(exc: Exception, client: Any | None) -> Exception:
     try:
-        exc.refreshed_token = _dump_token(client)
+        exc.refreshed_token = _dump_token(client) if client is not None else None
     except Exception:
         exc.refreshed_token = None
     return exc

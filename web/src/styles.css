@@ -720,6 +720,13 @@ h3 {
   font-weight: var(--weight-medium);
 }
 
+.metric-chart__so-far-label {
+  fill: var(--secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0;
+}
+
 
 .metric-chart__line {
   fill: none;

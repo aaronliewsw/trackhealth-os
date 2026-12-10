@@ -100,12 +100,11 @@ describe("runSlots", () => {
     expect(sumOf(presentValues(slots))).toBeCloseTo(5.92);
   });
 
-  it("marks the running week and month in progress as so far, like the series", () => {
+  it("marks the running day, week and month that hold today as so far, like the series", () => {
     expect(runSlots("4w", today, runs).map((slot) => slot.complete)).toEqual([true, true, true, false]);
     expect(runSlots("1y", today, runs).at(-1)?.complete).toBe(false);
-    expect(runSlots("4w", "2026-12-13", runs).at(-1)?.complete).toBe(true);
-    expect(runSlots("1y", "2026-12-31", runs).at(-1)?.complete).toBe(true);
-    expect(runSlots("7d", today, runs).every((slot) => slot.complete)).toBe(true);
+    expect(runSlots("4w", "2026-12-13", runs).at(-1)?.complete).toBe(false);
+    expect(runSlots("7d", today, runs.slice(0, 1)).map((slot) => slot.complete)).toEqual([true, true, true, true, true, true, false]);
   });
 });
 

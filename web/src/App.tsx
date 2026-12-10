@@ -21,6 +21,7 @@ import {
 import { metricDisplaySpecs, type MetricDisplaySpec } from "./data/metricRegistry";
 import { formatNumber, toTitleCase, type NumberFormat } from "./data/format";
 import { cardLine, emptyValueText, metricFacts } from "./data/metricFacts";
+import { describeApiError, runBanner, runFailureBanner } from "./data/syncBanner";
 import { QualitativeBadge } from "./components/QualitativeBadge";
 import type { MetricKey, StateMetric, StateResponse } from "./types";
 
@@ -97,24 +98,6 @@ function formatDate(value: string): string {
     month: "short",
     year: "numeric",
   }).format(new Date(`${value}T00:00:00`));
-}
-
-function describeApiError(unknownError: unknown, fallback: string): string {
-  if (unknownError instanceof ApiError) {
-    if (unknownError.status === 429) {
-      return "Garmin is cooling down requests right now. Wait a bit, then try again.";
-    }
-
-    if (unknownError.status === 503) {
-      return unknownError.detail
-        ? `TrackHealth needs a runtime setting before this can continue. ${unknownError.detail}`
-        : "TrackHealth needs a runtime setting before this can continue.";
-    }
-
-    return unknownError.detail ? `${fallback} ${unknownError.detail}` : fallback;
-  }
-
-  return unknownError instanceof Error ? unknownError.message : fallback;
 }
 
 function MetricCard({
@@ -381,14 +364,15 @@ export function App() {
 
     void triggerSync()
       .then((sync) => {
-        if (sync.state === "not_connected") {
-          showStatusBanner("note", "Connect Garmin before syncing.");
-        } else if (sync.error) {
-          showStatusBanner("note", `Sync finished with a note: ${sync.error}`);
+        const banner = runBanner("sync", sync);
+
+        if (banner.variant === "note") {
+          showStatusBanner(banner.variant, banner.message);
         }
       })
       .catch((unknownError: unknown) => {
-        showStatusBanner("note", describeApiError(unknownError, "Sync did not start."));
+        const banner = runFailureBanner("sync", unknownError);
+        showStatusBanner(banner.variant, banner.message);
       })
       .finally(() => {
         void refreshStateWithBanner("Sync finished, but state did not refresh.");
@@ -396,15 +380,18 @@ export function App() {
 
     void triggerBackfill()
       .then((backfill) => {
-        if (backfill.error) {
-          showStatusBanner("note", `History sync finished with a note: ${backfill.error}`);
+        const banner = runBanner("history", backfill);
+
+        if (banner.variant === "note") {
+          showStatusBanner(banner.variant, banner.message);
           return;
         }
 
-        showSuccessStatusBannerUnlessNote("History synced");
+        showSuccessStatusBannerUnlessNote(banner.message);
       })
       .catch((unknownError: unknown) => {
-        showStatusBanner("note", describeApiError(unknownError, "History sync did not start."));
+        const banner = runFailureBanner("history", unknownError);
+        showStatusBanner(banner.variant, banner.message);
       })
       .finally(() => {
         void refreshStateWithBanner("History sync finished, but state did not refresh.");
@@ -452,18 +439,13 @@ export function App() {
 
     try {
       const sync = await triggerSync();
-
-      if (sync.state === "not_connected") {
-        showStatusBanner("note", "Connect Garmin before syncing.");
-      } else if (sync.error) {
-        showStatusBanner("note", `Sync finished with a note: ${sync.error}`);
-      } else {
-        showStatusBanner("success", "Sync finished.");
-      }
+      const banner = runBanner("sync", sync);
+      showStatusBanner(banner.variant, banner.message);
 
       await refreshStateWithBanner("Sync finished, but state did not refresh.");
     } catch (unknownError) {
-      showStatusBanner("note", describeApiError(unknownError, "Sync did not start."));
+      const banner = runFailureBanner("sync", unknownError);
+      showStatusBanner(banner.variant, banner.message);
     } finally {
       setIsSyncing(false);
     }

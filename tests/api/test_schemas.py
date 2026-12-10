@@ -1,7 +1,13 @@
 import json
 from pathlib import Path
 
-from trackhealth.api.schemas import MetricsResponse, ReadingsResponse, RunsResponse, SeriesResponse, StateResponse
+from trackhealth.api.schemas import (
+    MetricsResponse,
+    ReadingsResponse,
+    RunsResponse,
+    SeriesResponse,
+    StateResponse,
+)
 from trackhealth.metrics.registry import REGISTRY
 
 CONTRACT_FIXTURES = Path(__file__).parents[1] / "fixtures" / "contract"

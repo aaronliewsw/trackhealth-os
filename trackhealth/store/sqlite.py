@@ -118,6 +118,11 @@ class SqliteStore:
                             run.avg_cadence,
                         ),
                     )
+                for day in batch.final_days:
+                    self._connection.execute(
+                        "INSERT OR IGNORE INTO final_days(date) VALUES (?)",
+                        (day.isoformat(),),
+                    )
                 if batch.token is not None:
                     self._connection.execute(
                         """
@@ -239,6 +244,14 @@ class SqliteStore:
             ).fetchall()
         return [_run_from_row(row) for row in rows]
 
+    def final_days(self, start: date, end: date) -> set[date]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT date FROM final_days WHERE date >= ? AND date <= ?",
+                (start.isoformat(), end.isoformat()),
+            ).fetchall()
+        return {date.fromisoformat(row["date"]) for row in rows}
+
     def load_token(self) -> str | None:
         with self._lock:
             row = self._connection.execute("SELECT ciphertext FROM token WHERE id = 1").fetchone()
@@ -299,6 +312,9 @@ class SqliteStore:
         )
         self._connection.execute(
             "CREATE INDEX IF NOT EXISTS runs_started_at ON runs(started_at)"
+        )
+        self._connection.execute(
+            "CREATE TABLE IF NOT EXISTS final_days (date TEXT NOT NULL PRIMARY KEY)"
         )
 
 

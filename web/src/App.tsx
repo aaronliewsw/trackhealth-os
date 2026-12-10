@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
@@ -19,19 +18,11 @@ import {
   triggerSync,
   type ConnectPayload,
 } from "./data/api";
-import {
-  AVERAGE_LABELS,
-  OPTIMAL_LABELS,
-  metricDisplaySpecs,
-  type MetricDisplaySpec,
-  type MetricTone,
-} from "./data/metricRegistry";
+import { metricDisplaySpecs, type MetricDisplaySpec } from "./data/metricRegistry";
 import { formatNumber, toTitleCase, type NumberFormat } from "./data/format";
+import { NO_READING_TODAY, cardLine, metricFacts } from "./data/metricFacts";
+import { QualitativeBadge } from "./components/QualitativeBadge";
 import type { MetricKey, StateMetric, StateResponse } from "./types";
-
-type MetricBadgeStyle = CSSProperties & {
-  "--metric-badge-tone": string;
-};
 
 interface StatusBannerState {
   id: number;
@@ -126,55 +117,6 @@ function describeApiError(unknownError: unknown, fallback: string): string {
   return unknownError instanceof Error ? unknownError.message : fallback;
 }
 
-const TONE_VAR: Record<MetricTone, string> = {
-  positive: "var(--positive)",
-  average: "var(--risk-medium)",
-  alert: "var(--accent)",
-};
-
-function qualitativeTone(
-  value: string | null,
-  tones?: Partial<Record<string, MetricTone>>,
-): string {
-  if (!value) {
-    return "var(--secondary)";
-  }
-
-  const normalized = value.trim().toLowerCase();
-  const perMetric = tones?.[normalized];
-  if (perMetric) {
-    return TONE_VAR[perMetric];
-  }
-  if (OPTIMAL_LABELS.has(normalized)) {
-    return "var(--positive)";
-  }
-  if (AVERAGE_LABELS.has(normalized)) {
-    return "var(--risk-medium)";
-  }
-  return "var(--accent)";
-}
-
-function secondaryText(metric: StateMetric, spec: MetricDisplaySpec): string {
-  const parts = spec.secondary
-    .map((item) => {
-      const raw = readField(metric.value, item.field);
-      const formatted = formatPrimitive(raw, item.format);
-
-      if (!formatted) {
-        return null;
-      }
-
-      const prefix = item.prefix ?? "";
-      const unit = item.unit ? ` ${item.unit}` : "";
-      const suffix = item.suffix ? ` ${item.suffix}` : "";
-
-      return `${prefix}${formatted}${unit}${suffix}`;
-    })
-    .filter(Boolean);
-
-  return parts.length > 0 ? parts.join(" / ") : "No contract value";
-}
-
 function MetricCard({
   metric,
   onOpen,
@@ -184,15 +126,10 @@ function MetricCard({
   onOpen: () => void;
   spec: MetricDisplaySpec;
 }) {
-  const primaryValue = formatPrimitive(readField(metric.value, spec.trendField), spec.valueFormat) ?? "--";
-  const qualitativeRaw = spec.qualitativeField
-    ? formatPrimitive(readField(metric.value, spec.qualitativeField))
-    : null;
-  const qualitativeLabel = qualitativeRaw ? toTitleCase(qualitativeRaw) : null;
-  const tone = qualitativeTone(qualitativeLabel, spec.tones);
-  const badgeStyle: MetricBadgeStyle = {
-    "--metric-badge-tone": tone,
-  };
+  const primaryValue = formatPrimitive(readField(metric.value, spec.trendField), spec.valueFormat);
+  const cardLines = metricFacts(spec.key, metric.value)
+    .filter((item) => item.card !== "hidden")
+    .map(cardLine);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Enter" || event.key === " ") {
@@ -214,20 +151,29 @@ function MetricCard({
           <p className="metric-card__section">{spec.section}</p>
           <h3>{metric.label || spec.label}</h3>
         </div>
-        {qualitativeLabel ? (
-          <span className="metric-card__badge" style={badgeStyle}>
-            <span aria-hidden="true" className="metric-card__dot" />
-            {qualitativeLabel}
-          </span>
-        ) : null}
+        <QualitativeBadge metric={metric} spec={spec} />
       </div>
 
       <div className="metric-card__stat">
-        <p className="metric-card__value">
-          <span>{primaryValue}</span>
-          {metric.unit ? <span className="metric-card__unit">{metric.unit}</span> : null}
+        {primaryValue === null ? (
+          <p className="metric-card__value metric-card__value--empty">
+            <span aria-hidden="true">{"\u2013"}</span>
+          </p>
+        ) : (
+          <p className="metric-card__value">
+            <span>{primaryValue}</span>
+            {metric.unit ? <span className="metric-card__unit">{metric.unit}</span> : null}
+          </p>
+        )}
+        <p className="metric-card__detail">
+          {primaryValue === null
+            ? NO_READING_TODAY
+            : cardLines.slice(0, 2).map((line) => (
+                <span className="metric-card__detail-line" key={line}>
+                  {line}
+                </span>
+              ))}
         </p>
-        <p className="metric-card__detail">{secondaryText(metric, spec)}</p>
       </div>
     </article>
   );
@@ -592,7 +538,7 @@ export function App() {
       <main className="app-shell">
         <section className="state-panel" aria-live="polite">
           <p className="eyebrow">TrackHealth OS</p>
-          <h1>Loading contract state</h1>
+          <h1>Loading your dashboard</h1>
         </section>
       </main>
     );

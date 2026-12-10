@@ -88,6 +88,7 @@ h3 {
 .sync-rail strong {
   font-family: var(--font-mono);
   font-feature-settings: "tnum" 1;
+  font-variant-ligatures: none;
   letter-spacing: 0;
 }
 
@@ -434,6 +435,14 @@ h3 {
   min-width: 0;
 }
 
+.metric-card__value--empty {
+  color: var(--secondary);
+}
+
+.metric-card__detail-line {
+  display: block;
+}
+
 .metric-card__unit {
   color: var(--secondary);
   font-family: var(--font-sans);
@@ -523,6 +532,10 @@ h3 {
 }
 
 .metric-modal__headline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
   margin: var(--space-2) 0 0;
   color: var(--secondary);
   font-size: var(--text-body);
@@ -800,10 +813,6 @@ h3 {
   color: var(--ink);
   font-size: var(--text-body);
   line-height: var(--leading-snug);
-}
-
-.metric-modal__factor-list dd {
-  color: var(--positive);
 }
 
 .metric-modal__factor-list {

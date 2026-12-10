@@ -15,7 +15,9 @@ import type { MetricDisplaySpec } from "../data/metricRegistry";
 import { buildRangeView, shownRangeView, showsBaselineBand, type RangeData, type RangeView } from "../data/rangeView";
 import { RANGE_KEYS, type RangeKey } from "../data/timeline";
 import type { MetricKey, ReadingsResponse, Run, StateMetric } from "../types";
+import { NO_READING_TODAY, metricFacts } from "../data/metricFacts";
 import { Chart, type ChartBand, type ChartPoint } from "./Chart";
+import { QualitativeBadge } from "./QualitativeBadge";
 
 interface MetricModalProps {
   metric: StateMetric;
@@ -38,7 +40,7 @@ const detailTitles: Record<MetricKey, string> = {
   body_battery: "Intraday body battery",
   vo2_max: "Cardio estimate",
   fitness_age: "Fitness age",
-  training_readiness: "Readiness factors",
+  training_readiness: "Today's readiness",
   running: "Runs",
 };
 
@@ -178,7 +180,7 @@ function ReadingDetailChart({ metric, spec, readings }: { metric: StateMetric; s
   const points = readingPoints(readings);
 
   if (points.length === 0) {
-    return <div className="metric-modal__empty">No chart points returned.</div>;
+    return <div className="metric-modal__empty">No intraday readings stored for {formatWeekday(readings.on)}.</div>;
   }
 
   return (
@@ -247,31 +249,17 @@ function RunList({ runs }: { runs: readonly Run[] }) {
   );
 }
 
-function ContractValueSummary({ metric, spec }: { metric: StateMetric; spec: MetricDisplaySpec }) {
-  const items = spec.secondary
-    .map((item) => {
-      const raw = readField(metric.value, item.field);
-      const formatted = formatPrimitive(raw, item.format);
+function FactGrid({ metric, spec }: { metric: StateMetric; spec: MetricDisplaySpec }) {
+  const facts = metricFacts(spec.key, metric.value);
 
-      if (!formatted) {
-        return null;
-      }
-
-      return {
-        label: item.prefix ? item.prefix.trim() : toTitleCase(String(item.field)),
-        value: `${formatted}${item.unit ? ` ${item.unit}` : ""}${item.suffix ? ` ${item.suffix}` : ""}`,
-      };
-    })
-    .filter((item): item is { label: string; value: string } => item !== null);
-
-  if (items.length === 0) {
+  if (facts.length === 0) {
     return null;
   }
 
   return (
     <dl className="metric-modal__summary-grid">
-      {items.map((item) => (
-        <div key={`${item.label}-${item.value}`}>
+      {facts.map((item) => (
+        <div key={item.label}>
           <dt>{item.label}</dt>
           <dd>{item.value}</dd>
         </div>
@@ -280,12 +268,8 @@ function ContractValueSummary({ metric, spec }: { metric: StateMetric; spec: Met
   );
 }
 
-function FactorList({ factors }: { factors: ReadingsResponse["factors"] }) {
-  if (!factors) {
-    return null;
-  }
-
-  const entries = Object.entries(factors);
+function FactorList({ metric, factors }: { metric: StateMetric; factors: ReadingsResponse["factors"] }) {
+  const entries = Object.entries(factors ?? {}).filter(([key, value]) => !(key in metric.value) && value !== null);
 
   if (entries.length === 0) {
     return null;
@@ -296,7 +280,7 @@ function FactorList({ factors }: { factors: ReadingsResponse["factors"] }) {
       {entries.map(([key, value]) => (
         <div key={key}>
           <dt>{toTitleCase(key)}</dt>
-          <dd>{formatPrimitive(value) ?? "--"}</dd>
+          <dd>{formatPrimitive(value)}</dd>
         </div>
       ))}
     </dl>
@@ -346,8 +330,8 @@ function MetricDetailPanel({
         </div>
       ) : null}
 
-      <ContractValueSummary metric={metric} spec={spec} />
-      <FactorList factors={readings?.factors ?? null} />
+      <FactGrid metric={metric} spec={spec} />
+      <FactorList factors={readings?.factors ?? null} metric={metric} />
     </section>
   );
 }
@@ -362,7 +346,7 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
   const [readingsError, setReadingsError] = useState<string | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const label = metric.label || spec.label;
-  const primaryValue = formatPrimitive(readField(metric.value, spec.trendField), spec.valueFormat) ?? "--";
+  const primaryValue = formatPrimitive(readField(metric.value, spec.trendField), spec.valueFormat);
   const shouldFetchReadings = metric.has_readings || spec.hasReadings || spec.key === "training_readiness";
 
   useEffect(() => {
@@ -401,9 +385,9 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
           setLoaded({ range, data });
         }
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (!stale) {
-          setRangeError(error instanceof Error ? error.message : "Unable to load this range.");
+          setRangeError("This range did not load. Pick it again to retry.");
         }
       })
       .finally(() => {
@@ -438,10 +422,10 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
           setReadings(nextReadings);
         }
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (!stale) {
           setReadings(null);
-          setReadingsError(error instanceof Error ? error.message : "Unable to load readings.");
+          setReadingsError("Readings did not load. Close and reopen to try again.");
         }
       })
       .finally(() => {
@@ -470,7 +454,7 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
     [dashboardDate, loaded, metric, spec],
   );
   const runs = loaded?.data.kind === "runs" ? loaded.data.runs : null;
-  const headlineMeta = withUnit(primaryValue, metricUnit(metric, spec));
+  const headlineMeta = primaryValue === null ? NO_READING_TODAY : withUnit(primaryValue, metricUnit(metric, spec));
   const rangeView = shownRangeView(view, range, rangeError !== null);
   const statusMessage = loaded && rangeLoading ? `Loading ${range}.` : loaded && rangeError ? rangeError : null;
 
@@ -494,7 +478,10 @@ export function MetricModal({ metric, spec, dashboardDate, onClose }: MetricModa
           <div>
             <p className="metric-modal__section">{spec.section}</p>
             <h2>{label}</h2>
-            <p className="metric-modal__headline-meta">{headlineMeta}</p>
+            <p className="metric-modal__headline-meta">
+              {headlineMeta}
+              <QualitativeBadge metric={metric} spec={spec} />
+            </p>
           </div>
           <button aria-label="Close" className="metric-modal__close" onClick={onClose} ref={closeButtonRef} type="button">
             <span aria-hidden="true">×</span>

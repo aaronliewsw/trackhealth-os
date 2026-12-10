@@ -38,9 +38,8 @@ class GarminSessionExpired(RuntimeError):
 class GarminRateLimitCooldown(RuntimeError):
     """Raised when Garmin returned HTTP 429 or the local cooldown is active."""
 
-    def __init__(self, remaining_seconds: int, token: str | None = None) -> None:
+    def __init__(self, remaining_seconds: int) -> None:
         self.remaining_seconds = remaining_seconds
-        self.token = token
         super().__init__(
             "Garmin rate-limited this Instance; retrying now may extend the cooldown. "
             f"Wait at least {remaining_seconds} seconds before another login attempt."
@@ -82,12 +81,16 @@ def resume(token: str) -> Any:
         _load_token(client, token)
         _load_profile_and_settings(client)
     except too_many_requests as exc:
-        raise _record_429_keeping_token(client) from exc
+        raise _with_refreshed_token(_record_429(), client) from exc
     except (auth_error, connection_error) as exc:
         if _error_mentions_429(exc):
-            raise _record_429_keeping_token(client) from exc
+            raise _with_refreshed_token(_record_429(), client) from exc
         if _error_mentions_auth_expiry(exc):
-            raise GarminSessionExpired() from exc
+            raise _with_refreshed_token(GarminSessionExpired(), client) from exc
+        _with_refreshed_token(exc, client)
+        raise
+    except Exception as exc:
+        _with_refreshed_token(exc, client)
         raise
     return client
 
@@ -148,13 +151,12 @@ def _record_429() -> GarminRateLimitCooldown:
     return GarminRateLimitCooldown(COOLDOWN_SECONDS)
 
 
-def _record_429_keeping_token(client: Any) -> GarminRateLimitCooldown:
-    cooldown = _record_429()
+def _with_refreshed_token(exc: Exception, client: Any) -> Exception:
     try:
-        cooldown.token = _dump_token(client)
+        exc.refreshed_token = _dump_token(client)
     except Exception:
-        cooldown.token = None
-    return cooldown
+        exc.refreshed_token = None
+    return exc
 
 
 def _garmin_imports() -> tuple[type[Any], type[Exception], type[Exception], type[Exception]]:

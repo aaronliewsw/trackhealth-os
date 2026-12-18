@@ -23,9 +23,10 @@ from trackhealth.garmin.parsers import (
     parse_stress,
     parse_training_readiness,
     parse_vo2max,
+    parse_workouts,
 )
 from trackhealth.metrics.registry import RunningValue, StepsValue, StressValue, Vo2MaxValue
-from trackhealth.store.interface import DailySnapshot, Reading, Run, Store, SyncBatch
+from trackhealth.store.interface import DailySnapshot, Reading, Run, Store, SyncBatch, Workout
 
 T = TypeVar("T")
 
@@ -76,6 +77,7 @@ class BackfillOutcome:
     days_written: int
     errors: tuple[str, ...]
     runs_written: int = 0
+    workouts_written: int = 0
 
 
 def pull(
@@ -116,6 +118,7 @@ def backfill(
     written_dates: set[date] = set()
     final_dates: set[date] = set()
     runs_written = 0
+    workouts_written = 0
     stats_for = _stats_reader(client)
 
     def write_snapshot(on: date, values: dict[str, object]) -> None:
@@ -135,30 +138,35 @@ def backfill(
     def stop_for_cooldown(exc: GarminRateLimitCooldown) -> BackfillOutcome:
         errors.append(f"rate_limited: {short_error(exc)}")
         return BackfillOutcome(
-            days_written=len(written_dates), errors=tuple(errors), runs_written=runs_written
+            days_written=len(written_dates),
+            errors=tuple(errors),
+            runs_written=runs_written,
+            workouts_written=workouts_written,
         )
 
     runs_since = _monday(active_today - timedelta(days=RUN_HISTORY_DAYS - 1))
     try:
         activities = safe_metric(
-            "running",
+            "activities",
             errors,
-            lambda: client.get_activities_by_date(
-                runs_since.isoformat(), active_today.isoformat(), "running"
-            ),
+            lambda: client.get_activities_by_date(runs_since.isoformat(), active_today.isoformat()),
         )
     except GarminRateLimitCooldown as exc:
         return stop_for_cooldown(exc)
     if activities is not None:
         parsed_runs = _unique_runs(activities)
+        parsed_workouts = _unique_workouts(activities)
         store.write(
             SyncBatch(
                 snapshots=_running_weeks(parsed_runs, runs_since, active_today),
                 runs=parsed_runs,
                 runs_between=(runs_since, active_today),
+                workouts=parsed_workouts,
+                workouts_between=(runs_since, active_today),
             )
         )
         runs_written = len(parsed_runs)
+        workouts_written = len(parsed_workouts)
 
     for on in backfill_dates:
         cdate = on.isoformat()
@@ -247,7 +255,10 @@ def backfill(
         return stop_for_cooldown(exc)
 
     return BackfillOutcome(
-        days_written=len(written_dates), errors=tuple(errors), runs_written=runs_written
+        days_written=len(written_dates),
+        errors=tuple(errors),
+        runs_written=runs_written,
+        workouts_written=workouts_written,
     )
 
 
@@ -374,28 +385,33 @@ def build_sync_batch(
         values["training_readiness"] = training_readiness[1]
 
     first_run_day = runs_since or week_start_dt
-    loaded_running = safe_metric(
-        "running",
+    loaded_activities = safe_metric(
+        "activities",
         errors,
-        lambda: client.get_activities_by_date(first_run_day.isoformat(), today, "running"),
+        lambda: client.get_activities_by_date(first_run_day.isoformat(), today),
     )
     runs: list[Run] = []
+    workouts: list[Workout] = []
     running_weeks: list[DailySnapshot] = []
-    if loaded_running is not None:
-        runs = _unique_runs(loaded_running)
+    if loaded_activities is not None:
+        runs = _unique_runs(loaded_activities)
+        workouts = _unique_workouts(loaded_activities)
         *running_weeks, this_week = _running_weeks(runs, first_run_day, active_now.date())
         values["running"] = this_week.values["running"]
 
     snapshots = [DailySnapshot(on=active_now.date(), values=values)] if values else []
     snapshots.extend(final_snapshots)
     snapshots.extend(running_weeks)
+    activity_window = (first_run_day, active_now.date()) if loaded_activities is not None else None
     batch = SyncBatch(
         snapshots=snapshots,
         readings=list(_readings()),
         runs=runs,
         token=token,
         final_days=finalized,
-        runs_between=(first_run_day, active_now.date()) if loaded_running is not None else None,
+        runs_between=activity_window,
+        workouts=workouts,
+        workouts_between=activity_window,
     )
     return PullOutcome(batch=batch, errors=tuple(errors))
 
@@ -409,6 +425,10 @@ def _runs_since(last_running_day: date | None, today: date) -> date:
 
 def _unique_runs(activities: Any) -> list[Run]:
     return list({run.activity_id: run for run in parse_runs(activities)}.values())
+
+
+def _unique_workouts(activities: Any) -> list[Workout]:
+    return list({workout.activity_id: workout for workout in parse_workouts(activities)}.values())
 
 
 def _running_weeks(runs: list[Run], since: date, today: date) -> list[DailySnapshot]:

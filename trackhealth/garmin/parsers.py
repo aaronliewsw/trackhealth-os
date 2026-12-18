@@ -17,7 +17,7 @@ from trackhealth.metrics.registry import (
     TrainingReadinessValue,
     Vo2MaxValue,
 )
-from trackhealth.store.interface import LocalWallTime, Run
+from trackhealth.store.interface import LocalWallTime, Run, Workout, local_wall_end
 
 
 class Vo2MaxClient(Protocol):
@@ -195,10 +195,104 @@ def is_running_activity(activity: Mapping[str, Any]) -> bool:
     return "running" in str(type_key).lower()
 
 
+def activity_type_key(activity: Mapping[str, Any]) -> str:
+    raw = activity.get("activityType")
+    if isinstance(raw, str):
+        text = raw.strip()
+        return text or "unknown"
+    if isinstance(raw, Mapping):
+        type_key = raw.get("typeKey")
+        if isinstance(type_key, str):
+            text = type_key.strip()
+            return text or "unknown"
+    return "unknown"
+
+
+def activity_duration_s(activity: Mapping[str, Any]) -> int | None:
+    for key in ("duration", "elapsedDuration", "movingDuration"):
+        if key not in activity:
+            continue
+        duration_s = to_int(activity[key])
+        if duration_s is not None:
+            return duration_s
+    return None
+
+
 def _pace_min_per_km(duration_s: int, distance_km: float) -> float | None:
     if distance_km <= 0:
         return None
     return round((duration_s / 60) / distance_km, 2)
+
+
+def _activity_id(activity: Mapping[str, Any]) -> str | None:
+    activity_id = activity.get("activityId")
+    if isinstance(activity_id, bool) or not isinstance(activity_id, (int, str)):
+        return None
+    if activity_id == "":
+        return None
+    return str(activity_id)
+
+
+def _local_start(activity: Mapping[str, Any]) -> datetime | None:
+    started_raw = activity.get("startTimeLocal")
+    if not isinstance(started_raw, str):
+        return None
+    try:
+        started_at = datetime.fromisoformat(started_raw)
+    except ValueError:
+        return None
+    if started_at.tzinfo is not None:
+        return None
+    return started_at
+
+
+def _activity_name(activity: Mapping[str, Any]) -> str | None:
+    name = activity.get("activityName")
+    if not isinstance(name, str):
+        return None
+    text = name.strip()
+    return text or None
+
+
+def _distance_km(activity: Mapping[str, Any]) -> float | None:
+    if "distance" not in activity:
+        return None
+    distance_m = to_number(activity.get("distance"))
+    if distance_m is None:
+        return None
+    return round(distance_m / 1000, 3)
+
+
+def parse_workouts(raw: Any) -> list[Workout]:
+    """Every Garmin activity with an id and a naive local start, including runs."""
+    activities = raw if isinstance(raw, list) else []
+    workouts: list[Workout] = []
+    for activity in activities:
+        if not isinstance(activity, Mapping):
+            continue
+        activity_id = _activity_id(activity)
+        started_at = _local_start(activity)
+        if activity_id is None or started_at is None:
+            continue
+        duration_s = activity_duration_s(activity)
+        if duration_s is not None and duration_s < 0:
+            duration_s = None
+        started_at = LocalWallTime(started_at)
+        workouts.append(
+            Workout(
+                activity_id=activity_id,
+                activity_type=activity_type_key(activity),
+                name=_activity_name(activity),
+                started_at=started_at,
+                duration_s=duration_s,
+                ended_at=local_wall_end(started_at, duration_s),
+                distance_km=_distance_km(activity),
+                calories=to_int(activity["calories"]) if "calories" in activity else None,
+                avg_hr=to_int(activity.get("averageHR")),
+                max_hr=to_int(activity.get("maxHR")),
+            )
+        )
+    return workouts
 
 
 def parse_runs(raw: Any) -> list[Run]:
@@ -207,33 +301,17 @@ def parse_runs(raw: Any) -> list[Run]:
     for activity in activities:
         if not isinstance(activity, Mapping) or not is_running_activity(activity):
             continue
-        activity_id = activity.get("activityId")
-        if isinstance(activity_id, bool) or not isinstance(activity_id, (int, str)):
+        activity_id = _activity_id(activity)
+        started_at = _local_start(activity)
+        if activity_id is None or started_at is None:
             continue
-        if activity_id == "":
-            continue
-        started_raw = activity.get("startTimeLocal")
-        if not isinstance(started_raw, str):
-            continue
-        try:
-            started_at = datetime.fromisoformat(started_raw)
-        except ValueError:
-            continue
-        if started_at.tzinfo is not None:
-            continue
-        started_at = LocalWallTime(started_at)
         distance_m = to_number(activity.get("distance"))
         if distance_m is None:
             continue
-        duration_s: int | None = None
-        for key in ("duration", "elapsedDuration", "movingDuration"):
-            if key not in activity:
-                continue
-            duration_s = to_int(activity[key])
-            if duration_s is not None:
-                break
+        duration_s = activity_duration_s(activity)
         if duration_s is None:
             continue
+        started_at = LocalWallTime(started_at)
         distance_km = round(distance_m / 1000, 3)
         activity_type_raw = activity.get("activityType")
         type_key = (
@@ -241,7 +319,7 @@ def parse_runs(raw: Any) -> list[Run]:
         )
         runs.append(
             Run(
-                activity_id=str(activity_id),
+                activity_id=activity_id,
                 started_at=started_at,
                 distance_km=distance_km,
                 duration_s=duration_s,

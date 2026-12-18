@@ -144,6 +144,38 @@ Response:
 
 The window ends on the latest Daily Snapshot date, or today in `TH_TZ` when the Instance has no snapshot. The range covers the same whole calendar buckets as the series route: 1 day, 7 days, 4 Monday weeks, or 12 months, with the last one holding the end date. Each stored run whose local start date falls in the window is returned, newest first. `started_at` is local wall time with no timezone. `avg_pace_min_per_km`, `avg_hr`, `max_hr`, `elevation_gain_m`, and `avg_cadence` are null when absent. An empty window returns an empty `runs` array.
 
+## GET /api/workouts
+
+Query params:
+
+- `range`: one of `1d`, `7d`, `4w`, or `1y`.
+
+Response:
+
+```json
+{
+  "range": "7d",
+  "workouts": [
+    {
+      "activity_id": "55",
+      "activity_type": "strength_training",
+      "name": "Push",
+      "started_at": "2026-06-30T18:00:00",
+      "ended_at": "2026-06-30T19:00:00",
+      "duration_s": 3600,
+      "distance_km": null,
+      "calories": 420,
+      "avg_hr": 110,
+      "max_hr": 145
+    }
+  ]
+}
+```
+
+The window is the same one as `GET /api/runs`. Every stored workout whose local start date falls in the window is returned, newest first, including runs. `started_at` and `ended_at` are Garmin local wall time with no timezone. `ended_at` is `started_at` plus `duration_s`. `duration_s` and `ended_at` are null when Garmin did not send a duration. A workout that crosses midnight stays on its start date. `name`, `distance_km`, `calories`, `avg_hr`, and `max_hr` are null when absent. An empty window returns an empty `workouts` array.
+
+`GET /api/runs` and the Running Metric stay limited to running activities. A run is included here as well, so a time total should use this route on its own.
+
 ## GET /api/metrics
 
 Query params: none.

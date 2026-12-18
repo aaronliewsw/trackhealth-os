@@ -45,6 +45,29 @@ class Run:
     avg_cadence: int | None = None
 
 
+@dataclass(frozen=True)
+class Workout:
+    """One Garmin activity of any type. `started_at` and `ended_at` are local wall time."""
+
+    activity_id: str
+    activity_type: str
+    name: str | None
+    started_at: LocalWallTime
+    ended_at: LocalWallTime | None
+    duration_s: int | None
+    distance_km: float | None = None
+    calories: int | None = None
+    avg_hr: int | None = None
+    max_hr: int | None = None
+
+
+def local_wall_end(started_at: datetime, duration_s: int | None) -> LocalWallTime | None:
+    """Local wall-clock end. Garmin does not send one; it is the start plus duration."""
+    if duration_s is None:
+        return None
+    return LocalWallTime(started_at + timedelta(seconds=duration_s))
+
+
 class Bucket(StrEnum):
     DAY = "day"
     WEEK = "week"
@@ -73,6 +96,8 @@ class SyncBatch:
     token: str | None = field(default=None, repr=False)
     final_days: list[date] = field(default_factory=list)
     runs_between: tuple[date, date] | None = None
+    workouts: list[Workout] = field(default_factory=list)
+    workouts_between: tuple[date, date] | None = None
 
 
 class Store(Protocol):
@@ -98,6 +123,9 @@ class Store(Protocol):
 
     def runs(self, start: date, end: date) -> list[Run]:
         """Runs whose local start date is in [start, end], newest started_at first."""
+
+    def workouts(self, start: date, end: date) -> list[Workout]:
+        """Workouts whose local start date is in [start, end], newest started_at first."""
 
     def latest_day(self, metric: str) -> date | None: ...
 

@@ -342,7 +342,8 @@ class SyncEngine:
         errors = backfill_errors + token_notes
         days_written = int(getattr(backfill_outcome, "days_written", 0))
         stored_runs = int(getattr(backfill_outcome, "runs_written", 0))
-        if backfill_errors and days_written == 0 and stored_runs == 0:
+        stored_workouts = int(getattr(backfill_outcome, "workouts_written", 0))
+        if backfill_errors and days_written == 0 and stored_runs == 0 and stored_workouts == 0:
             with self._lock:
                 self._record_backfill_status("error", "; ".join(errors))
                 last_success_at = self._last_success_at
@@ -367,7 +368,7 @@ class SyncEngine:
 
 
 def _fetched_data(batch: SyncBatch | None) -> bool:
-    return batch is None or bool(batch.snapshots or batch.readings or batch.runs)
+    return batch is None or bool(batch.snapshots or batch.readings or batch.runs or batch.workouts)
 
 
 def _short_error(exc: BaseException) -> str:

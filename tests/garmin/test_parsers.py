@@ -15,6 +15,7 @@ from trackhealth.garmin.parsers import (
     parse_stress,
     parse_training_readiness,
     parse_vo2max,
+    parse_workouts,
 )
 from trackhealth.metrics.registry import (
     BodyBatteryValue,
@@ -27,7 +28,7 @@ from trackhealth.metrics.registry import (
     TrainingReadinessValue,
     Vo2MaxValue,
 )
-from trackhealth.store.interface import Run
+from trackhealth.store.interface import Run, Workout
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "garmin"
 
@@ -189,6 +190,162 @@ def test_parse_runs_keeps_complete_running_activities_and_derives_pace() -> None
         max_hr=None,
         activity_type="track_running",
     )
+
+
+def test_parse_workouts_keeps_non_runs_and_runs() -> None:
+    raw = [
+        {
+            "activityId": 55,
+            "activityName": " Push ",
+            "startTimeLocal": "2026-12-15 18:00:00",
+            "duration": 3600,
+            "distance": 3000,
+            "calories": 420,
+            "averageHR": 110,
+            "maxHR": 145,
+            "activityType": {"typeKey": "strength_training"},
+        },
+        {
+            "activityId": "run-1",
+            "activityName": "Treadmill",
+            "startTimeLocal": "2026-12-16T07:00:00",
+            "distance": 5000,
+            "duration": 1800,
+            "activityType": {"typeKey": "treadmill_running"},
+        },
+        {
+            "activityId": "yoga-1",
+            "activityName": "  ",
+            "startTimeLocal": "2026-12-15 07:00:00",
+            "activityType": {"typeKey": "yoga"},
+        },
+        {
+            "activityId": "walk-1",
+            "startTimeLocal": "2026-12-16 12:00:00",
+            "distance": 2000,
+            "duration": 1200,
+            "activityType": {"typeKey": "walking"},
+        },
+        {
+            "activityId": "multi-1",
+            "startTimeLocal": "2026-12-14 09:00:00",
+            "duration": 5400,
+            "activityType": {"typeKey": "multi_sport"},
+        },
+        {
+            "activityId": "new-sport",
+            "startTimeLocal": "2026-12-14 15:00:00",
+            "elapsedDuration": 600,
+            "activityType": {"typeKey": "pickleball"},
+        },
+        {
+            "activityId": "no-type",
+            "startTimeLocal": "2026-12-14 16:00:00",
+            "duration": 60,
+            "distance": 1000,
+        },
+        {
+            "activityId": "blank-type",
+            "startTimeLocal": "2026-12-14 16:30:00",
+            "duration": 60,
+            "activityType": {"typeKey": "  "},
+        },
+        {
+            "activityId": "named-type",
+            "startTimeLocal": "2026-12-14 17:00:00",
+            "duration": 0,
+            "activityType": "breathwork",
+        },
+        {
+            "activityId": "negative",
+            "startTimeLocal": "2026-12-14 17:30:00",
+            "duration": -5,
+            "activityType": {"typeKey": "cardio"},
+        },
+        {
+            "activityId": "midnight",
+            "startTimeLocal": "2026-12-14 23:30:00",
+            "duration": 3600,
+            "activityType": {"typeKey": "strength_training"},
+        },
+        {
+            "activityId": "aware",
+            "startTimeLocal": "2026-12-15T18:00:00+08:00",
+            "duration": 600,
+            "activityType": {"typeKey": "yoga"},
+        },
+        {
+            "activityId": "",
+            "startTimeLocal": "2026-12-15 18:00:00",
+            "duration": 600,
+            "activityType": {"typeKey": "yoga"},
+        },
+        {"startTimeLocal": "2026-12-15 18:00:00", "activityType": {"typeKey": "yoga"}},
+        {"activityId": "bad-start", "startTimeLocal": "not-a-time", "duration": 60},
+        None,
+    ]
+
+    workouts = {workout.activity_id: workout for workout in parse_workouts(raw)}
+
+    assert set(workouts) == {
+        "55",
+        "run-1",
+        "yoga-1",
+        "walk-1",
+        "multi-1",
+        "new-sport",
+        "no-type",
+        "blank-type",
+        "named-type",
+        "negative",
+        "midnight",
+    }
+    assert workouts["55"] == Workout(
+        activity_id="55",
+        activity_type="strength_training",
+        name="Push",
+        started_at=datetime(2026, 12, 15, 18, 0),
+        ended_at=datetime(2026, 12, 15, 19, 0),
+        duration_s=3600,
+        distance_km=3.0,
+        calories=420,
+        avg_hr=110,
+        max_hr=145,
+    )
+    assert workouts["run-1"] == Workout(
+        activity_id="run-1",
+        activity_type="treadmill_running",
+        name="Treadmill",
+        started_at=datetime(2026, 12, 16, 7, 0),
+        ended_at=datetime(2026, 12, 16, 7, 30),
+        duration_s=1800,
+        distance_km=5.0,
+    )
+    assert workouts["yoga-1"].name is None
+    assert workouts["yoga-1"].duration_s is None
+    assert workouts["yoga-1"].ended_at is None
+    assert workouts["walk-1"].activity_type == "walking"
+    assert workouts["multi-1"].activity_type == "multi_sport"
+    assert workouts["multi-1"].duration_s == 5400
+    assert workouts["new-sport"].activity_type == "pickleball"
+    assert workouts["new-sport"].duration_s == 600
+    assert workouts["no-type"].activity_type == "unknown"
+    runs = {run.activity_id: run for run in parse_runs(raw)}
+    assert set(runs) == {"run-1", "no-type"}
+    assert runs["no-type"].activity_type == "running"
+    assert runs["run-1"].activity_type == "treadmill_running"
+    assert workouts["blank-type"].activity_type == "unknown"
+    assert workouts["named-type"] == Workout(
+        activity_id="named-type",
+        activity_type="breathwork",
+        name=None,
+        started_at=datetime(2026, 12, 14, 17, 0),
+        ended_at=datetime(2026, 12, 14, 17, 0),
+        duration_s=0,
+    )
+    assert workouts["negative"].duration_s is None
+    assert workouts["negative"].ended_at is None
+    assert workouts["midnight"].ended_at == datetime(2026, 12, 15, 0, 30)
 
 
 def test_latest_vo2max_uses_recent_outdoor_run_max_metrics() -> None:

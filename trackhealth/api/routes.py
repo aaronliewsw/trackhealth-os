@@ -22,6 +22,7 @@ from trackhealth.api.schemas import (
     StateMetric,
     StateResponse,
     SyncStatusResponse,
+    WorkoutsResponse,
 )
 from trackhealth.config import Settings
 from trackhealth.crypto import MissingEncryptionKey
@@ -160,6 +161,18 @@ def get_runs(
     store = _store(request)
     end = _series_end(request)
     return RunsResponse(range=range_key, runs=store.runs(_window_start(range_key, end), end))
+
+
+@router.get("/workouts", response_model=WorkoutsResponse)
+def get_workouts(
+    request: Request,
+    range_key: Annotated[RangeKey, Query(alias="range")],
+) -> WorkoutsResponse:
+    store = _store(request)
+    end = _series_end(request)
+    return WorkoutsResponse(
+        range=range_key, workouts=store.workouts(_window_start(range_key, end), end)
+    )
 
 
 @router.post("/sync", response_model=SyncStatusResponse)

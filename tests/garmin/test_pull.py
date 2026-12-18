@@ -63,7 +63,7 @@ class StubGarminClient:
         activitytype: str | None = None,
     ) -> list[dict]:
         self.activity_calls += 1
-        assert (startdate, enddate, activitytype) == ("2026-06-29", "2026-06-30", "running")
+        assert (startdate, enddate, activitytype) == ("2026-06-29", "2026-06-30", None)
         return load_fixture("activities_week.json")
 
     def get_activities(self, start: int, limit: int) -> list[dict]:
@@ -195,7 +195,7 @@ class MutableRunClient(StubGarminClient):
         activitytype: str | None = None,
     ) -> list[dict]:
         self.activity_calls += 1
-        assert (startdate, enddate, activitytype) == ("2026-06-29", "2026-06-30", "running")
+        assert (startdate, enddate, activitytype) == ("2026-06-29", "2026-06-30", None)
         return [
             {
                 "activityId": 42,

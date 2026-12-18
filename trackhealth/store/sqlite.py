@@ -24,6 +24,8 @@ from trackhealth.store.interface import (
     Run,
     SeriesPoint,
     SyncBatch,
+    Workout,
+    local_wall_end,
 )
 
 
@@ -126,6 +128,52 @@ class SqliteStore:
                             run.activity_type,
                             run.elevation_gain_m,
                             run.avg_cadence,
+                        ),
+                    )
+                if batch.workouts_between is not None:
+                    first, last = batch.workouts_between
+                    self._connection.execute(
+                        "DELETE FROM workouts WHERE started_at >= ? AND started_at < ?",
+                        (
+                            datetime.combine(first, time.min).isoformat(),
+                            datetime.combine(last + timedelta(days=1), time.min).isoformat(),
+                        ),
+                    )
+                for workout in batch.workouts:
+                    self._connection.execute(
+                        """
+                        INSERT INTO workouts(
+                            activity_id,
+                            activity_type,
+                            name,
+                            started_at,
+                            duration_s,
+                            distance_km,
+                            calories,
+                            avg_hr,
+                            max_hr
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(activity_id) DO UPDATE SET
+                            activity_type = excluded.activity_type,
+                            name = excluded.name,
+                            started_at = excluded.started_at,
+                            duration_s = excluded.duration_s,
+                            distance_km = excluded.distance_km,
+                            calories = excluded.calories,
+                            avg_hr = excluded.avg_hr,
+                            max_hr = excluded.max_hr
+                        """,
+                        (
+                            workout.activity_id,
+                            workout.activity_type,
+                            workout.name,
+                            workout.started_at.isoformat(timespec="seconds"),
+                            workout.duration_s,
+                            workout.distance_km,
+                            workout.calories,
+                            workout.avg_hr,
+                            workout.max_hr,
                         ),
                     )
                 for day in batch.final_days:
@@ -293,6 +341,30 @@ class SqliteStore:
             ).fetchall()
         return [_run_from_row(row) for row in rows]
 
+    def workouts(self, start: date, end: date) -> list[Workout]:
+        start_at = f"{start.isoformat()}T00:00:00"
+        end_at = f"{(end + timedelta(days=1)).isoformat()}T00:00:00"
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT
+                    activity_id,
+                    activity_type,
+                    name,
+                    started_at,
+                    duration_s,
+                    distance_km,
+                    calories,
+                    avg_hr,
+                    max_hr
+                FROM workouts
+                WHERE started_at >= ? AND started_at < ?
+                ORDER BY started_at DESC, activity_id DESC
+                """,
+                (start_at, end_at),
+            ).fetchall()
+        return [_workout_from_row(row) for row in rows]
+
     def latest_day(self, metric: str) -> date | None:
         with self._lock:
             row = self._connection.execute(
@@ -368,6 +440,24 @@ class SqliteStore:
         )
         self._connection.execute("CREATE INDEX IF NOT EXISTS runs_started_at ON runs(started_at)")
         self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS workouts (
+                activity_id TEXT NOT NULL PRIMARY KEY,
+                activity_type TEXT NOT NULL,
+                name TEXT,
+                started_at TEXT NOT NULL,
+                duration_s INTEGER,
+                distance_km REAL,
+                calories INTEGER,
+                avg_hr INTEGER,
+                max_hr INTEGER
+            )
+            """
+        )
+        self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS workouts_started_at ON workouts(started_at)"
+        )
+        self._connection.execute(
             "CREATE TABLE IF NOT EXISTS final_days (date TEXT NOT NULL PRIMARY KEY)"
         )
 
@@ -382,6 +472,23 @@ def _optional_int(value: object) -> int | None:
     if value is None:
         return None
     return int(value)
+
+
+def _workout_from_row(row: sqlite3.Row) -> Workout:
+    started_at = datetime.fromisoformat(row["started_at"])
+    duration_s = _optional_int(row["duration_s"])
+    return Workout(
+        activity_id=str(row["activity_id"]),
+        activity_type=str(row["activity_type"]),
+        name=str(row["name"]) if row["name"] is not None else None,
+        started_at=LocalWallTime(started_at),
+        duration_s=duration_s,
+        ended_at=local_wall_end(started_at, duration_s),
+        distance_km=_optional_float(row["distance_km"]),
+        calories=_optional_int(row["calories"]),
+        avg_hr=_optional_int(row["avg_hr"]),
+        max_hr=_optional_int(row["max_hr"]),
+    )
 
 
 def _run_from_row(row: sqlite3.Row) -> Run:

@@ -25,6 +25,7 @@ from trackhealth.store.interface import (
     SeriesPoint,
     Store,
     SyncBatch,
+    Workout,
 )
 from trackhealth.store.sqlite import SqliteStore
 
@@ -34,6 +35,7 @@ class FakeStore:
         self.snapshots: dict[date, DailySnapshot] = {}
         self.metric_readings: list[Reading] = []
         self.stored_runs: dict[str, Run] = {}
+        self.stored_workouts: dict[str, Workout] = {}
         self.token: str | None = None
 
     def write(self, batch: SyncBatch) -> None:
@@ -50,6 +52,7 @@ class FakeStore:
         snapshots = dict(self.snapshots)
         metric_readings = list(self.metric_readings)
         stored_runs = dict(self.stored_runs)
+        stored_workouts = dict(self.stored_workouts)
         token = self.token
         for snapshot in batch.snapshots:
             snapshots[snapshot.on] = snapshot
@@ -72,11 +75,21 @@ class FakeStore:
             }
         for run in batch.runs:
             stored_runs[run.activity_id] = run
+        if batch.workouts_between is not None:
+            first, last = batch.workouts_between
+            stored_workouts = {
+                key: workout
+                for key, workout in stored_workouts.items()
+                if not first <= workout.started_at.date() <= last
+            }
+        for workout in batch.workouts:
+            stored_workouts[workout.activity_id] = workout
         if batch.token is not None:
             token = batch.token
         self.snapshots = snapshots
         self.metric_readings = metric_readings
         self.stored_runs = stored_runs
+        self.stored_workouts = stored_workouts
         self.token = token
 
     def latest_snapshot(self) -> DailySnapshot | None:
@@ -142,6 +155,18 @@ class FakeStore:
         end_at = datetime.fromisoformat(f"{(end + timedelta(days=1)).isoformat()}T00:00:00")
         selected = [run for run in self.stored_runs.values() if start_at <= run.started_at < end_at]
         return sorted(selected, key=lambda run: (run.started_at, run.activity_id), reverse=True)
+
+    def workouts(self, start: date, end: date) -> list[Workout]:
+        start_at = datetime.fromisoformat(f"{start.isoformat()}T00:00:00")
+        end_at = datetime.fromisoformat(f"{(end + timedelta(days=1)).isoformat()}T00:00:00")
+        selected = [
+            workout
+            for workout in self.stored_workouts.values()
+            if start_at <= workout.started_at < end_at
+        ]
+        return sorted(
+            selected, key=lambda workout: (workout.started_at, workout.activity_id), reverse=True
+        )
 
     def load_token(self) -> str | None:
         return self.token
@@ -375,6 +400,137 @@ def test_store_upserts_runs_by_activity_id(store: Store) -> None:
     store.write(SyncBatch(snapshots=[], runs=[updated]))
 
     assert store.runs(date(2026, 6, 29), date(2026, 6, 30)) == [updated, kept]
+
+
+def test_store_upserts_workouts_by_activity_id(store: Store) -> None:
+    kept = Workout(
+        activity_id="kept",
+        activity_type="yoga",
+        name="Yoga",
+        started_at=datetime(2026, 6, 29, 7, 0),
+        ended_at=datetime(2026, 6, 29, 8, 0),
+        duration_s=3600,
+    )
+    first = Workout(
+        activity_id="same",
+        activity_type="strength_training",
+        name="Push",
+        started_at=datetime(2026, 6, 30, 18, 0),
+        ended_at=datetime(2026, 6, 30, 19, 0),
+        duration_s=3600,
+        calories=400,
+    )
+    updated = Workout(
+        activity_id="same",
+        activity_type="cardio",
+        name="Cardio",
+        started_at=datetime(2026, 6, 30, 18, 30),
+        ended_at=datetime(2026, 6, 30, 19, 0),
+        duration_s=1800,
+        distance_km=1.5,
+        calories=250,
+        avg_hr=120,
+        max_hr=150,
+    )
+
+    store.write(SyncBatch(snapshots=[], workouts=[first, kept]))
+    store.write(SyncBatch(snapshots=[], workouts=[updated]))
+
+    assert store.workouts(date(2026, 6, 29), date(2026, 6, 30)) == [updated, kept]
+
+
+def test_store_replaces_workouts_inside_the_fetched_window(store: Store) -> None:
+    kept = Workout(
+        activity_id="older",
+        activity_type="yoga",
+        name="Yoga",
+        started_at=datetime(2026, 6, 20, 7, 0),
+        ended_at=datetime(2026, 6, 20, 8, 0),
+        duration_s=3600,
+    )
+    dropped = Workout(
+        activity_id="gone",
+        activity_type="strength_training",
+        name="Push",
+        started_at=datetime(2026, 6, 30, 18, 0),
+        ended_at=datetime(2026, 6, 30, 19, 0),
+        duration_s=3600,
+    )
+    replacement = Workout(
+        activity_id="next",
+        activity_type="cardio",
+        name=None,
+        started_at=datetime(2026, 6, 30, 12, 0),
+        ended_at=None,
+        duration_s=None,
+    )
+
+    store.write(SyncBatch(snapshots=[], workouts=[kept, dropped]))
+    store.write(
+        SyncBatch(
+            snapshots=[],
+            workouts=[replacement],
+            workouts_between=(date(2026, 6, 29), date(2026, 6, 30)),
+        )
+    )
+
+    assert store.workouts(date(2026, 6, 1), date(2026, 6, 30)) == [replacement, kept]
+
+
+def test_sqlite_store_adds_workouts_table_to_an_existing_database(tmp_path) -> None:
+    path = tmp_path / "before-workouts.sqlite"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE snapshots (
+            date TEXT NOT NULL,
+            metric TEXT NOT NULL,
+            value_json TEXT NOT NULL,
+            PRIMARY KEY (date, metric)
+        );
+        CREATE TABLE runs (
+            activity_id TEXT NOT NULL PRIMARY KEY,
+            started_at TEXT NOT NULL,
+            distance_km REAL NOT NULL,
+            duration_s INTEGER NOT NULL,
+            avg_pace_min_per_km REAL,
+            avg_hr INTEGER,
+            max_hr INTEGER,
+            activity_type TEXT NOT NULL,
+            elevation_gain_m REAL,
+            avg_cadence INTEGER
+        );
+        INSERT INTO runs(
+            activity_id, started_at, distance_km, duration_s, avg_pace_min_per_km,
+            avg_hr, max_hr, activity_type, elevation_gain_m, avg_cadence
+        ) VALUES (
+            'legacy-run', '2026-06-29T06:30:00', 10.0, 3120, 5.2,
+            148, 172, 'treadmill_running', NULL, NULL
+        );
+        INSERT INTO snapshots(date, metric, value_json)
+        VALUES ('2026-06-29', 'steps', '{"total": 1000}');
+        """
+    )
+    connection.close()
+
+    store = SqliteStore(str(path))
+    workout = Workout(
+        activity_id="legacy-gym",
+        activity_type="strength_training",
+        name="Push",
+        started_at=datetime(2026, 6, 29, 18, 0),
+        ended_at=datetime(2026, 6, 29, 19, 0),
+        duration_s=3600,
+    )
+    store.write(SyncBatch(snapshots=[], workouts=[workout]))
+
+    assert store.workouts(date(2026, 6, 29), date(2026, 6, 29)) == [workout]
+    assert [run.activity_id for run in store.runs(date(2026, 6, 29), date(2026, 6, 29))] == [
+        "legacy-run"
+    ]
+    snapshot = store.latest_snapshot()
+    assert snapshot is not None
+    assert snapshot.values["steps"] == StepsValue(total=1000)
 
 
 def test_sqlite_store_adds_runs_table_to_an_existing_database(tmp_path) -> None:

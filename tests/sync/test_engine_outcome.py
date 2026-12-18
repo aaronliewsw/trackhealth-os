@@ -128,6 +128,40 @@ def test_backfill_that_stored_data_clears_an_earlier_sync_error(store: SqliteSto
     assert not str(status["error"]).startswith("sleep:")
 
 
+class StrengthOnlyClient:
+    def get_activities_by_date(self, *_args: object) -> list[dict[str, object]]:
+        return [
+            {
+                "activityId": 77,
+                "activityName": "Push",
+                "activityType": {"typeKey": "strength_training"},
+                "duration": 3600,
+                "startTimeLocal": "2026-06-29 18:00:00",
+            }
+        ]
+
+    def __getattr__(self, name: str):
+        def endpoint(*_args: object, **_kwargs: object) -> object:
+            raise ConnectionError("HTTP error: 503 Service Unavailable")
+
+        return endpoint
+
+
+def test_backfill_that_stored_only_a_workout_is_a_partial_success(store: SqliteStore) -> None:
+    engine = SyncEngine(store, resume=lambda _token: StrengthOnlyClient())
+
+    outcome = engine.backfill(days=1)
+
+    assert outcome.state == "idle"
+    assert outcome.errors
+    assert outcome.last_success_at is not None
+    workouts = store.workouts(date(2026, 6, 29), date(2026, 6, 29))
+    assert [workout.activity_id for workout in workouts] == ["77"]
+    assert workouts[0].activity_type == "strength_training"
+    assert workouts[0].duration_s == 3600
+    assert store.runs(date(2026, 6, 29), date(2026, 6, 29)) == []
+
+
 def test_backfill_that_stored_only_runs_is_a_partial_success(store: SqliteStore) -> None:
     engine = SyncEngine(store, resume=lambda _token: RunsOnlyClient())
 
